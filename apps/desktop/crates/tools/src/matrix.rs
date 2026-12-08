@@ -70,18 +70,6 @@ impl Target {
         Target { os, arch }
     }
 
-    /// Rust triple as used in denoland asset names.
-    pub fn triple(self) -> &'static str {
-        match (self.os, self.arch) {
-            (Os::Windows, Arch::X64) => "x86_64-pc-windows-msvc",
-            (Os::Windows, Arch::Arm64) => "aarch64-pc-windows-msvc",
-            (Os::Mac, Arch::X64) => "x86_64-apple-darwin",
-            (Os::Mac, Arch::Arm64) => "aarch64-apple-darwin",
-            (Os::Linux, Arch::X64) => "x86_64-unknown-linux-gnu",
-            (Os::Linux, Arch::Arm64) => "aarch64-unknown-linux-gnu",
-        }
-    }
-
     /// BtbN platform token (Windows and Linux only).
     fn btbn_plat(self) -> &'static str {
         match (self.os, self.arch) {
@@ -108,8 +96,6 @@ pub enum Kind {
     Btbn { base: String },
     /// martin-riedl: `url` answers 307; the checksum is `<final url>.sha256`.
     Redirect { url: String },
-    /// Fixed asset url plus its checksum url.
-    Direct { url: String, sha_url: String },
 }
 
 /// What to download for one tool.
@@ -129,25 +115,9 @@ fn base(mirror: Option<&str>, sub: &str, default: &str) -> String {
     }
 }
 
-/// Fetch plan for `tool` on `t`; `mirror` replaces every base url (`<mirror>/{btbn,martin-riedl,deno,pypi}`).
+/// Fetch plan for ffmpeg or ffprobe on `t`; `mirror` replaces every base url (`<mirror>/{btbn,martin-riedl,pypi}`).
 pub fn plan(tool: Tool, t: Target, mirror: Option<&str>) -> Plan {
     match (tool, t.os) {
-        (Tool::Deno, _) => {
-            let b = base(
-                mirror,
-                "deno",
-                "https://github.com/denoland/deno/releases/latest/download",
-            );
-            let url = format!("{b}/deno-{}.zip", t.triple());
-            Plan {
-                kind: Kind::Direct {
-                    sha_url: format!("{url}.sha256sum"),
-                    url,
-                },
-                tools: vec![Tool::Deno],
-                archive: Archive::Zip,
-            }
-        }
         (_, Os::Mac) => {
             let b = base(mirror, "martin-riedl", "https://ffmpeg.martin-riedl.de");
             let arch = if t.arch == Arch::Arm64 {
@@ -220,19 +190,10 @@ pub fn select_btbn(checksums: &str, t: Target) -> Result<(String, String)> {
     Ok((name, hash))
 }
 
-/// Extract a sha256 from `<hash> *<name>`, `<hash>  <name>`, a bare hash, or PowerShell
-/// `Get-FileHash` output (`Hash : <HASH>`, used by deno's Windows `.sha256sum`).
+/// Extract a sha256 from `<hash> *<name>`, `<hash>  <name>` or a bare hash.
 /// With `name`, a line naming another file is skipped. No valid hash is an error (fail closed).
 pub fn parse_checksum(text: &str, name: Option<&str>) -> Result<String> {
     let is_hash = |s: &str| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit());
-    for line in text.lines() {
-        if let Some((k, v)) = line.trim().split_once(':')
-            && k.trim().eq_ignore_ascii_case("hash")
-            && is_hash(v.trim())
-        {
-            return Ok(v.trim().to_ascii_lowercase());
-        }
-    }
     for line in text.lines() {
         let mut it = line.split_whitespace();
         let Some(h) = it.next().filter(|h| is_hash(h)) else {
@@ -259,19 +220,6 @@ mod tests {
     #[test]
     fn matrix_all_six() {
         for t in Target::ALL {
-            let d = plan(Tool::Deno, t, None);
-            assert_eq!(d.tools, vec![Tool::Deno]);
-            let Kind::Direct { url, sha_url } = &d.kind else {
-                panic!()
-            };
-            assert_eq!(
-                url,
-                &format!(
-                    "https://github.com/denoland/deno/releases/latest/download/deno-{}.zip",
-                    t.triple()
-                )
-            );
-            assert_eq!(sha_url, &format!("{url}.sha256sum"));
             let f = plan(Tool::Ffprobe, t, None);
             match t.os {
                 Os::Mac => {
@@ -304,7 +252,6 @@ mod tests {
                 }
             }
         }
-        assert_eq!(Target::ALL[1].triple(), "aarch64-pc-windows-msvc");
     }
 
     #[test]
@@ -316,10 +263,6 @@ mod tests {
                 base: "http://x:1/btbn".into()
             }
         );
-        let Kind::Direct { url, .. } = plan(Tool::Deno, t, Some("http://x:1")).kind else {
-            panic!()
-        };
-        assert_eq!(url, "http://x:1/deno/deno-x86_64-pc-windows-msvc.zip");
     }
 
     #[test]
@@ -365,12 +308,6 @@ mod tests {
             parse_checksum(&format!("{H1}  ffmpeg.zip\n"), None).unwrap(),
             H1
         );
-        // deno windows .sha256sum is Get-FileHash output
-        let ps = format!(
-            "\nAlgorithm : SHA256\nHash      : {}\nPath      : C:\\a\\deno\\deno.zip\n\n",
-            H1.to_uppercase()
-        );
-        assert_eq!(parse_checksum(&ps, None).unwrap(), H1);
         assert!(parse_checksum("", None).is_err());
         assert!(parse_checksum("<html>404</html>", None).is_err());
         assert!(parse_checksum("abc  a.zip", None).is_err());

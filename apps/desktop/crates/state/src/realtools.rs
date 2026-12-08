@@ -11,7 +11,7 @@ use futures::stream::BoxStream;
 use futures::{FutureExt as _, StreamExt as _};
 use tokio::runtime::Handle;
 
-/// Real tool detection and installation (ffmpeg, ffprobe, deno; aria2c is only detected).
+/// Real tool detection and installation (ffmpeg, ffprobe; aria2c and the JS runtime are only detected).
 pub struct RealTools {
     handle: Handle,
     dirs: Arc<::tools::Dirs>,
@@ -112,7 +112,21 @@ impl ToolsApi for RealTools {
                 ToolKind::Aria2c,
             ] {
                 let tool = tool_of(kind).expect("managed kind");
-                out.push(match ::tools::detect(tool, &dirs, None).await {
+                let found = match kind {
+                    // the JS row: bun, node or deno, whichever is installed
+                    ToolKind::Deno => {
+                        ::tools::js_runtime(&dirs, None)
+                            .await
+                            .map(|r| ::tools::ToolStatus {
+                                tool,
+                                source: r.source,
+                                path: r.path,
+                                version: format!("{} {}", r.name, r.version),
+                            })
+                    }
+                    _ => ::tools::detect(tool, &dirs, None).await,
+                };
+                out.push(match found {
                     Some(s) => {
                         let s = status_of(s);
                         log::info!(
@@ -121,6 +135,10 @@ impl ToolsApi for RealTools {
                             s.source.map_or("?", |x| x.as_str())
                         );
                         s
+                    }
+                    None if kind == ToolKind::Deno => {
+                        log::info!("tools: no bun, node or deno found");
+                        missing(kind)
                     }
                     None => {
                         log::info!("tools: {kind} missing");

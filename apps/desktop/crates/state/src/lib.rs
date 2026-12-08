@@ -26,7 +26,7 @@ pub use direct::AddDirectError;
 pub use downloads::{Downloads, DownloadsEvent, Live, UPDATE_REASON};
 pub use fake::{FakeBackend, FakeTools, Scene};
 pub use fixes::{FixState, Fixes};
-pub use hooks::{BrowserCookiesFn, Hooks, PreviewFn, VersionFn};
+pub use hooks::{BrowserCookiesFn, Hooks, PreviewFn, VersionFn, WarmFn};
 pub use intake::{Intake, IntakeEvent, sort_clipboard};
 pub use logs::{LogEntry, Logs};
 pub use probes::{ProbeState, Probes};
@@ -150,6 +150,8 @@ pub struct AppState {
     pub store: Store,
     /// `Some` for `--demo <scene>`.
     pub scene: Option<Scene>,
+    /// `--js-runtime`, over the `js_auto` setting for this session.
+    pub js_auto_override: Option<bool>,
 }
 
 impl Global for AppState {}
@@ -158,6 +160,29 @@ impl AppState {
     /// The state registered by `init`.
     pub fn global(cx: &App) -> Self {
         cx.global::<Self>().clone()
+    }
+
+    /// Whether YouTube's JavaScript goes to an installed runtime: `--js-runtime`, else the setting
+    /// (off by default: the built-in QuickJS).
+    pub fn js_auto(&self, cx: &App) -> bool {
+        self.js_auto_override
+            .unwrap_or_else(|| self.settings.read(cx).get().js_auto)
+    }
+
+    /// yt-dlp's JavaScript runtime as `(key, path)`: with [`Self::js_auto`] the one detection
+    /// found (the deno picked in settings when it works, else bun, node, deno). `None` leaves
+    /// YouTube to the built-in QuickJS.
+    pub fn js_runtime(&self, cx: &App) -> Option<(String, String)> {
+        if !self.js_auto(cx) {
+            return None;
+        }
+        let path = self
+            .tools
+            .read(cx)
+            .get(domain::ToolKind::Deno)?
+            .path
+            .clone()?;
+        Some((js_runtime_key(&path).to_string(), path))
     }
 
     /// A spec for a new download from settings; detected tool paths fill in what settings leave empty
@@ -179,9 +204,7 @@ impl AppState {
         spec.ffmpeg_location = spec
             .ffmpeg_location
             .or_else(|| found(domain::ToolKind::Ffmpeg));
-        spec.js_runtime = spec
-            .js_runtime
-            .or_else(|| found(domain::ToolKind::Deno).map(|p| ("deno".to_string(), p)));
+        spec.js_runtime = self.js_runtime(cx);
         let s = self.settings.read(cx).get();
         // aria2c only when switched on; none found leaves yt-dlp's own downloader
         if s.aria2c {
@@ -231,6 +254,29 @@ fn apply_rule(
     {
         spec.outtmpl = outtmpl.clone();
     }
+}
+
+/// yt-dlp's key for a runtime binary: `bun` and `node` by file name, else `deno` (a picked
+/// path is only accepted when it answers as deno).
+pub fn js_runtime_key(path: &str) -> &'static str {
+    let stem = std::path::Path::new(path)
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_ascii_lowercase());
+    match stem.as_deref() {
+        Some("bun") => "bun",
+        Some("node") => "node",
+        _ => "deno",
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn runtime_key_from_path() {
+    assert_eq!(js_runtime_key("C:/Users/a/.bun/bin/bun.exe"), "bun");
+    assert_eq!(js_runtime_key("/usr/bin/node"), "node");
+    assert_eq!(js_runtime_key("C:/Program Files/nodejs/NODE.EXE"), "node");
+    assert_eq!(js_runtime_key("/opt/deno-2/deno"), "deno");
+    assert_eq!(js_runtime_key("D:/tools/my-deno.exe"), "deno");
 }
 
 #[cfg(test)]
@@ -309,6 +355,8 @@ pub struct InitArgs {
     pub tools: Option<Arc<dyn ToolsApi>>,
     /// Injected clock (tests); default is the wall clock.
     pub clock: Option<Arc<dyn Clock>>,
+    /// `--js-runtime`: `Some(true)` auto, `Some(false)` built-in, for this session over the setting.
+    pub js_auto: Option<bool>,
 }
 
 /// The updated yt-dlp site: read at start, and followed after each verified update. The pointer lives
@@ -364,6 +412,7 @@ pub fn init(args: InitArgs, cx: &mut App) -> Result<AppState> {
     cx.set_global(io.clone());
     let clock: Arc<dyn Clock> = args.clock.unwrap_or_else(|| Arc::new(SystemClock));
     let version = env!("CARGO_PKG_VERSION");
+    let js_auto_override = args.js_auto;
 
     let (paths, store, backend, tools_api, scene) = match args.demo {
         Some(scene) => {
@@ -516,7 +565,42 @@ pub fn init(args: InitArgs, cx: &mut App) -> Result<AppState> {
         args,
         store,
         scene,
+        js_auto_override,
     };
     cx.set_global(state.clone());
+    warm_youtube(&state, cx);
     Ok(state)
+}
+
+/// After the first tool detection, has the engine preprocess the YouTube players served now
+/// (hook `warm`), so the first video skips that step: about 5 s in the built-in QuickJS.
+fn warm_youtube(state: &AppState, cx: &mut App) {
+    let Some(warm) = cx.try_global::<Hooks>().and_then(|h| h.warm.clone()) else {
+        return;
+    };
+    let state = state.clone();
+    let mut once = Some(warm);
+    let watch = cx.observe(&state.tools.clone(), move |tools, cx| {
+        if !tools.read(cx).detected() {
+            return;
+        }
+        let Some(warm) = once.take() else { return };
+        let js = state.js_runtime(cx);
+        let proxy = state.settings.read(cx).get().proxy.clone();
+        state.io.spawn_blocking(move || {
+            let started = std::time::Instant::now();
+            let runtime = js
+                .as_ref()
+                .map_or("built-in QuickJS", |(key, _)| key.as_str());
+            match warm(js.clone(), proxy) {
+                Ok(players) => log::info!(
+                    "state: YouTube players {players:?} ready ({runtime}) in {} ms",
+                    started.elapsed().as_millis()
+                ),
+                Err(error) => log::warn!("state: cannot prepare YouTube players: {error}"),
+            }
+        });
+    });
+    // shortcut: the subscription lives as long as the app; it does nothing after the first run
+    std::mem::forget(watch);
 }

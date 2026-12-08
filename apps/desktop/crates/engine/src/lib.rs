@@ -9,6 +9,7 @@ pub mod classify;
 pub mod cookies;
 pub mod host;
 pub mod ipc;
+pub mod jsc;
 pub mod partials;
 pub mod preview;
 pub mod probe;

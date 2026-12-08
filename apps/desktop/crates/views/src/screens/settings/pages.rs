@@ -582,7 +582,15 @@ impl SettingsView {
             })
             .map(|tool| self.tool_row(&tool, cx))
             .collect();
-        let mut out = vec![section(None, rows, cx)];
+        let js_auto = self.settings().read(cx).get().js_auto;
+        let mut out = vec![
+            section(None, rows, cx),
+            section(
+                None,
+                vec![self.switch("s-js-auto", "set-js-auto", js_auto, |s, v| s.js_auto = v)],
+                cx,
+            ),
+        ];
         // the 260-character path limit is a Windows setting
         if cfg!(windows) {
             out.push(
@@ -599,7 +607,10 @@ impl SettingsView {
         let theme = *cx.theme();
         let kind = tool.kind;
         let path = tool.path.clone().unwrap_or_default();
+        let js_auto = self.state.js_auto(cx);
         let note: SharedString = match (&tool.state, tool.source) {
+            _ if kind == ToolKind::Deno && !js_auto => t!("set-tool-js-quickjs"),
+            (ToolState::Missing, _) if kind == ToolKind::Deno => t!("set-tool-js-builtin"),
             (ToolState::Missing, _) if kind.optional() => t!("set-tool-optional"),
             (ToolState::Missing, _) => t!("welcome-missing"),
             (ToolState::Checking, _) => t!("welcome-waiting"),
@@ -624,7 +635,7 @@ impl SettingsView {
                 let current = self.ytdlp_version.clone();
                 move |_, _, cx| tools.update(cx, |t, cx| t.check_update(kind, current.clone(), cx))
             })),
-            ToolKind::Ffmpeg | ToolKind::Ffprobe | ToolKind::Deno => {
+            ToolKind::Ffmpeg | ToolKind::Ffprobe => {
                 actions.push(button("tool-redo", t!("set-tool-redownload")).on_click({
                     let tools = tools;
                     move |_, _, cx| tools.update(cx, |t, cx| t.reinstall(kind, cx))

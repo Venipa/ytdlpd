@@ -1,4 +1,4 @@
-//! `cargo run --example ensure -- [--data-dir DIR]`: ensure ffmpeg, ffprobe and deno, print status and timings.
+//! `cargo run --example ensure -- [--data-dir DIR]`: ensure ffmpeg and ffprobe, find a JS runtime, print status and timings.
 use std::time::Instant;
 use tools::{Dirs, Tool};
 
@@ -16,7 +16,7 @@ async fn main() -> anyhow::Result<()> {
         data: root.join("data"),
         cache: root.join("cache"),
     };
-    for tool in [Tool::Ffmpeg, Tool::Ffprobe, Tool::Deno] {
+    for tool in [Tool::Ffmpeg, Tool::Ffprobe] {
         let t = Instant::now();
         let last = std::sync::atomic::AtomicU64::new(0);
         let s = tools::ensure(tool, &dirs, None, &|done, total| {
@@ -36,10 +36,7 @@ async fn main() -> anyhow::Result<()> {
             t.elapsed().as_secs_f32()
         );
     }
-    println!(
-        "js runtimes: {}",
-        tools::js_runtimes_dict(&tools::js_runtimes(&dirs, None).await)
-    );
+    println!("js runtime: {:?}", tools::js_runtime(&dirs, None).await);
     let t = Instant::now();
     match tools::check_ytdlp_update(&dirs, Some("2020.01.01")).await? {
         Some(u) => println!(

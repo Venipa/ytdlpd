@@ -121,9 +121,13 @@ fn common(
     if let Some(f) = ffmpeg {
         o.insert("ffmpeg_location".into(), json!(f));
     }
-    if let Some((k, p)) = js.or(env.js_runtime.as_ref()) {
-        o.insert("js_runtimes".into(), json!({ k: { "path": p } }));
-    }
+    // none: an empty dict, so yt-dlp does not look for deno by itself and the app's
+    // built-in QuickJS (plugin `quickjs_builtin`) solves; detection already searched
+    let runtimes = match js.or(env.js_runtime.as_ref()) {
+        Some((k, p)) => json!({ k: { "path": p } }),
+        None => json!({}),
+    };
+    o.insert("js_runtimes".into(), runtimes);
     if let Some(c) = &env.cache_dir {
         o.insert("cachedir".into(), json!(c));
     }
@@ -345,6 +349,12 @@ mod tests {
     fn video_best_has_no_sort() {
         let o = to_opts(&base(Preset::DEFAULT), &Env::default());
         assert!(o.get("format_sort").is_none());
+    }
+
+    #[test]
+    fn no_runtime_means_none_for_yt_dlp_to_find() {
+        let o = to_opts(&base(Preset::DEFAULT), &Env::default());
+        assert_eq!(o["js_runtimes"], json!({}));
     }
 
     #[test]

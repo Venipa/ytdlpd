@@ -168,7 +168,8 @@ impl AppSettings {
             rate_limit: s.rate_limit.clone(),
             retries: None,
             ffmpeg_location: s.tool_paths.ffmpeg.clone(),
-            js_runtime: s.tool_paths.deno.clone().map(|p| ("deno".to_string(), p)),
+            // the detected runtime goes in at the start (AppState::job_spec)
+            js_runtime: None,
             extra_args: vec![],
             aria2c: s.tool_paths.aria2c.clone().filter(|_| s.aria2c),
             // custom arguments go in once checked (AppState::job_spec)

@@ -58,6 +58,8 @@ fn mark(tool: &ToolStatus, updating: bool) -> Mark {
         }
         _ if updating && tool.kind == ToolKind::YtDlp => Mark::Busy(None),
         ToolState::Ready => Mark::Ready,
+        // no bun, node or deno: the built-in QuickJS still solves YouTube
+        ToolState::Missing if tool.kind == ToolKind::Deno => Mark::Ready,
         ToolState::Missing | ToolState::Failed(_) => Mark::Missing,
         ToolState::Checking => Mark::Checking,
     }
@@ -349,6 +351,7 @@ impl Workspace {
         let tools = self.app.tools.read(cx);
         let updating = tools.updating();
         let ytdlp = self.settings.read(cx).ytdlp_version().map(str::to_string);
+        let js_auto = self.app.js_auto(cx);
         let shown: Vec<(ToolStatus, Mark)> = TOOLS
             .iter()
             .filter_map(|kind| match (tools.get(*kind), kind) {
@@ -365,6 +368,17 @@ impl Workspace {
                     version: ytdlp.clone(),
                 }),
                 (None, _) => None,
+            })
+            // built-in mode: YouTube's JavaScript runs in the app, whatever detection found
+            .map(|tool| match tool.kind {
+                ToolKind::Deno if !js_auto => ToolStatus {
+                    state: ToolState::Ready,
+                    source: None,
+                    path: None,
+                    version: Some("QuickJS".into()),
+                    ..tool
+                },
+                _ => tool,
             })
             .map(|tool| {
                 let mark = mark(&tool, updating);
@@ -389,7 +403,7 @@ impl Workspace {
                 let source = match (tool.source, tool.kind) {
                     (Some(ToolSource::Path), _) => "tools-source-path",
                     (Some(ToolSource::Custom), _) => "tools-source-custom",
-                    (_, ToolKind::YtDlp) => "set-tool-bundled",
+                    (_, ToolKind::YtDlp | ToolKind::Deno) => "set-tool-bundled",
                     _ => "tools-source-managed",
                 };
                 match (mark, tool.version.as_deref()) {
@@ -749,6 +763,10 @@ mod tests {
         );
         let failed = ToolState::Failed(EngineError::new(ErrorCode::Network, "reset"));
         assert_eq!(mark(&tool(ToolKind::Deno, failed), false), Mark::Missing);
+        assert_eq!(
+            mark(&tool(ToolKind::Deno, ToolState::Missing), false),
+            Mark::Ready
+        );
         let half = ToolState::Downloading {
             done: 50,
             total: Some(100),

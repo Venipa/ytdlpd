@@ -231,6 +231,8 @@ fn start(home: &Path, updates: Option<&Path>) -> Result<(), String> {
             let sys = py.import("sys")?;
             sys.setattr("stdout", Py::new(py, LogWriter::new("info"))?)?;
             sys.setattr("stderr", Py::new(py, LogWriter::new("warning"))?)?;
+            // before yt_dlp: its plugin import looks for this module
+            crate::jsc::register(py)?;
             // import yt-dlp once here: first imports racing on several threads trip Python's
             // module-lock deadlock detection (`_ModuleLock('yt_dlp.version')`); a failure shows
             // up again at the first real use, so it is not fatal here

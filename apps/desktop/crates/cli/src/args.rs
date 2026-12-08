@@ -1,5 +1,5 @@
 //! Clap pieces the `ytdlpd` binary flattens into its own arguments.
-use clap::{Args, Subcommand};
+use clap::{Args, Subcommand, ValueEnum};
 
 use crate::deeplink;
 
@@ -15,6 +15,17 @@ pub struct Launch {
     /// Log frame timings.
     #[arg(long, hide = true)]
     pub frame_stats: bool,
+    /// The JavaScript runtime for YouTube, for this session over the setting: `builtin` (the
+    /// QuickJS in the app) or `auto` (an installed bun, node or deno, else the built-in one).
+    #[arg(long, value_enum, value_name = "RUNTIME")]
+    pub js_runtime: Option<JsRuntime>,
+}
+
+/// `--js-runtime` values.
+#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JsRuntime {
+    Auto,
+    Builtin,
 }
 
 /// Subcommands.

@@ -69,7 +69,12 @@ impl FromStr for WindowSize {
 
 /// The one place state is wired up: runtime, storage (opened in the background, honours
 /// `--data-dir`), the real engine (feature `real-engine`) or the fake one, and every entity.
-fn build_app(data_dir: Option<PathBuf>, demo: Option<&str>, cx: &mut App) -> state::AppState {
+fn build_app(
+    data_dir: Option<PathBuf>,
+    demo: Option<&str>,
+    js_auto: Option<bool>,
+    cx: &mut App,
+) -> state::AppState {
     let scene = demo.and_then(|name| {
         let scene = state::Scene::parse(name);
         if scene.is_none() {
@@ -100,7 +105,7 @@ fn build_app(data_dir: Option<PathBuf>, demo: Option<&str>, cx: &mut App) -> sta
             site_updates: None,
             env: engine::spec::Env {
                 cache_dir: Some(paths.cache.join("yt-dlp").to_string_lossy().into_owned()),
-                // the JavaScript runtime travels in each job spec (settings, then the detected deno)
+                // the JavaScript runtime travels in each job spec (the detected one, else none: built-in)
                 js_runtime: None,
                 temp_dir: Some(tmp.to_string_lossy().into_owned()),
             },
@@ -108,13 +113,20 @@ fn build_app(data_dir: Option<PathBuf>, demo: Option<&str>, cx: &mut App) -> sta
         std::sync::Arc::new(engine::EngineBackend::new(config)) as _
     });
     #[cfg(feature = "real-engine")]
-    cx.set_global(engine_hooks());
+    cx.set_global(engine_hooks(
+        storage::Paths::resolve(data_dir.as_deref())
+            .cache
+            .join("yt-dlp")
+            .to_string_lossy()
+            .into_owned(),
+    ));
     #[cfg(not(feature = "real-engine"))]
     let backend = None;
     let args = state::InitArgs {
         data_dir,
         demo: scene,
         backend,
+        js_auto,
         ..Default::default()
     };
     state::init(args, cx).expect("cannot start the application state")
@@ -184,7 +196,14 @@ fn main() -> ExitCode {
             })
             .detach();
 
-            let state = build_app(args.data_dir.clone(), args.launch.demo.as_deref(), cx);
+            let state = build_app(
+                args.data_dir.clone(),
+                args.launch.demo.as_deref(),
+                args.launch
+                    .js_runtime
+                    .map(|r| r == cli::args::JsRuntime::Auto),
+                cx,
+            );
             cx.set_http_client(std::sync::Arc::new(http::Client::new(
                 state.io.handle(),
                 Some(state.paths.cache.join("thumbnails")),
@@ -311,7 +330,7 @@ fn open_window(scene: Option<String>, first: Size<Pixels>, frame_stats: bool, cx
 
 /// The engine services views call directly: filename preview and private cookie storage.
 #[cfg(feature = "real-engine")]
-fn engine_hooks() -> state::Hooks {
+fn engine_hooks(cache_dir: String) -> state::Hooks {
     use std::sync::Arc;
     let preview: state::PreviewFn = Arc::new(|spec| {
         engine::runtime::init(engine::runtime::InitOptions {
@@ -344,10 +363,20 @@ fn engine_hooks() -> state::Hooks {
         .ok()?;
         engine::runtime::yt_dlp_version()
     });
+    let warm: state::WarmFn = Arc::new(move |js, proxy| {
+        engine::runtime::init(engine::runtime::InitOptions {
+            home: None,
+            site_updates: None,
+            sink: engine::runtime::log_sink,
+        })
+        .map_err(|e| e.to_string())?;
+        engine::jsc::warm(&cache_dir, js, proxy.as_deref())
+    });
     state::Hooks {
         preview: Some(preview),
         browser_cookies: Some(browser_cookies),
         yt_dlp_version: Some(yt_dlp_version),
+        warm: Some(warm),
     }
 }
 

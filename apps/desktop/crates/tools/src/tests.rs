@@ -115,18 +115,18 @@ async fn tampered_archive_rejected_and_cleaned() {
 
 #[tokio::test]
 async fn missing_or_garbage_checksum_fails_closed() {
-    let z = zip_of(&[("deno.exe", b"D")]);
-    let url = "/deno/deno-x86_64-pc-windows-msvc.zip";
+    let z = zip_of(&[("bin/ffmpeg.exe", b"FF"), ("bin/ffprobe.exe", b"FP")]);
+    let name = "ffmpeg-n9.0-latest-win64-gpl-9.0.zip";
     for sums in [None, Some(b"<html>nope</html>".to_vec())] {
-        let mut routes = vec![(url.to_string(), Route::Body(z.clone()))];
+        let mut routes = vec![(format!("/btbn/{name}"), Route::Body(z.clone()))];
         if let Some(s) = sums {
-            routes.push((format!("{url}.sha256sum"), Route::Body(s)));
+            routes.push(("/btbn/checksums.sha256".into(), Route::Body(s)));
         }
         let base = serve(routes);
         let t = tempfile::tempdir().unwrap();
         let d = dirs(t.path());
         assert!(
-            install(&ctx(&base, WIN), Tool::Deno, &d, &|_, _| {})
+            install(&ctx(&base, WIN), Tool::Ffmpeg, &d, &|_, _| {})
                 .await
                 .is_err()
         );
@@ -137,19 +137,19 @@ async fn missing_or_garbage_checksum_fails_closed() {
 
 #[tokio::test]
 async fn interrupted_stream_leaves_nothing() {
-    let z = zip_of(&[("deno.exe", b"D")]);
-    let url = "/deno/deno-x86_64-pc-windows-msvc.zip";
+    let z = zip_of(&[("bin/ffmpeg.exe", b"FF"), ("bin/ffprobe.exe", b"FP")]);
+    let name = "ffmpeg-n9.0-latest-win64-gpl-9.0.zip";
     let base = serve(vec![
-        (url.into(), Route::Truncated(z.clone())),
         (
-            format!("{url}.sha256sum"),
-            Route::Body(sha(&z).into_bytes()),
+            "/btbn/checksums.sha256".into(),
+            Route::Body(format!("{}  {name}\n", sha(&z)).into_bytes()),
         ),
+        (format!("/btbn/{name}"), Route::Truncated(z)),
     ]);
     let t = tempfile::tempdir().unwrap();
     let d = dirs(t.path());
     assert!(
-        install(&ctx(&base, WIN), Tool::Deno, &d, &|_, _| {})
+        install(&ctx(&base, WIN), Tool::Ffmpeg, &d, &|_, _| {})
             .await
             .is_err()
     );
@@ -158,22 +158,13 @@ async fn interrupted_stream_leaves_nothing() {
 }
 
 #[tokio::test]
-async fn deno_powershell_checksum_installs() {
-    let z = zip_of(&[("deno.exe", b"D")]);
-    let url = "/deno/deno-x86_64-pc-windows-msvc.zip";
-    let ps = format!(
-        "\nAlgorithm : SHA256\nHash      : {}\nPath      : C:\\a\\deno.zip\n",
-        sha(&z).to_uppercase()
-    );
-    let base = serve(vec![
-        (url.into(), Route::Body(z)),
-        (format!("{url}.sha256sum"), Route::Body(ps.into_bytes())),
-    ]);
+async fn deno_is_never_downloaded() {
+    let base = serve(vec![]);
     let t = tempfile::tempdir().unwrap();
-    let s = install(&ctx(&base, WIN), Tool::Deno, &dirs(t.path()), &|_, _| {})
+    let e = install(&ctx(&base, WIN), Tool::Deno, &dirs(t.path()), &|_, _| {})
         .await
-        .unwrap();
-    assert_eq!(std::fs::read(s.path).unwrap(), b"D");
+        .unwrap_err();
+    assert!(format!("{e:#}").contains("does not download deno"), "{e:#}");
 }
 
 #[tokio::test]
@@ -450,24 +441,16 @@ fn version_parsing() {
     );
     assert_eq!(pv("node", "v22.3.0\n").as_deref(), Some("22.3.0"));
     assert_eq!(pv("ffmpeg", "hello"), None);
-    assert!(
-        crate::at_least("22.3.0", (22, 0))
-            && !crate::at_least("2.2.9", (2, 3))
-            && crate::at_least("2.9.8", (2, 3))
-    );
-}
-
-#[test]
-fn js_dict_shape() {
-    let r = crate::JsRuntime {
-        name: "deno",
-        path: "/x/deno".into(),
-        version: "2.9.8".into(),
-    };
-    assert_eq!(
-        crate::js_runtimes_dict(&[r]),
-        serde_json::json!({"deno": {"path": "/x/deno"}})
-    );
+    assert_eq!(pv("bun", "1.4.5\n").as_deref(), Some("1.4.5"));
+    assert!(crate::at_least("22.3.0", &[22]));
+    assert!(crate::at_least("2.9.8", &[2, 3]));
+    assert!(!crate::at_least("2.2.9", &[2, 3]));
+    assert!(crate::at_least("1.2.11", &[1, 2, 11]));
+    assert!(!crate::at_least("1.2.9", &[1, 2, 11]));
+    assert!(crate::at_least("1.3", &[1, 2, 11]));
+    assert!(!crate::at_least("v21.9.0", &[22]));
+    assert!(crate::cmp_version("1.3.14", &[1, 3, 14]).is_le());
+    assert!(crate::cmp_version("1.4.5", &[1, 3, 14]).is_gt());
 }
 
 #[cfg(windows)]

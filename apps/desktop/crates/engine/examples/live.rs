@@ -1,6 +1,6 @@
 //! Opt-in live smoke over the real internet through `EngineBackend`.
-//! `cargo run -p engine --example live -- --deno PATH --ffmpeg PATH [--aria2c PATH] [--kill-after SECS] [--out DIR] [--url URL] [--playlist URL]`
-//! (get deno/ffmpeg with `cargo run -p tools --example ensure -- --data-dir DIR`). Downloads 720p and mp3, probes a playlist flat.
+//! `cargo run -p engine --example live -- --ffmpeg PATH [--js KEY=PATH] [--cache DIR] [--aria2c PATH] [--kill-after SECS] [--out DIR] [--url URL] [--playlist URL]`
+//! (get ffmpeg with `cargo run -p tools --example ensure -- --data-dir DIR`; no `--js` = the built-in QuickJS). Downloads 720p and mp3, probes a playlist flat.
 use std::{path::PathBuf, time::Instant};
 
 use domain::{AudioFormat, Backend, DownloadId, JobEvent, Preset, ProbeOpts, VideoQuality};
@@ -26,14 +26,18 @@ fn main() {
         .map(PathBuf::from)
         .unwrap_or_else(|| std::env::temp_dir().join("ytdlpd-live-out"));
     std::fs::create_dir_all(&out).unwrap();
-    let deno = opt("--deno").expect("--deno PATH");
+    // e.g. `node=C:/Program Files/nodejs/node.exe`
+    let js = opt("--js").and_then(|s| {
+        s.split_once('=')
+            .map(|(k, p)| (k.to_string(), p.to_string()))
+    });
     let backend = EngineBackend::new(EngineConfig {
         worker_exe: std::env::current_exe().unwrap(),
         python_home: None,
         site_updates: None,
         env: Env {
-            cache_dir: None,
-            js_runtime: Some(("deno".into(), deno)),
+            cache_dir: opt("--cache"),
+            js_runtime: js,
             temp_dir: None,
         },
     });

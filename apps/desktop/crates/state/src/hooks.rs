@@ -13,12 +13,19 @@ pub type BrowserCookiesFn = Arc<dyn Fn(&str) -> Result<String, String> + Send + 
 /// Blocking: the version of the yt-dlp the engine runs, when the engine is in this build.
 pub type VersionFn = Arc<dyn Fn() -> Option<String> + Send + Sync>;
 
+/// Blocking: preprocesses the YouTube players served now into yt-dlp's cache with the given
+/// runtime `(key, path)` (`None`: the built-in QuickJS) and proxy; the player ids it cached.
+pub type WarmFn = Arc<
+    dyn Fn(Option<(String, String)>, Option<String>) -> Result<Vec<String>, String> + Send + Sync,
+>;
+
 /// Optional engine services; every field is `None` in builds without the engine.
 #[derive(Clone, Default)]
 pub struct Hooks {
     pub preview: Option<PreviewFn>,
     pub browser_cookies: Option<BrowserCookiesFn>,
     pub yt_dlp_version: Option<VersionFn>,
+    pub warm: Option<WarmFn>,
 }
 
 impl Global for Hooks {}

@@ -130,6 +130,8 @@ pub struct Downloads {
     pub(crate) skipped: Vec<String>,
     /// Enter was pressed while the page was still being read.
     enter_waits: bool,
+    /// Set while links wait for the first tool detection (their probe needs the JS runtime).
+    awaiting_tools: Option<Subscription>,
     /// The editor of several links is open over the list.
     pub(crate) editing: bool,
     last_text: String,
@@ -254,6 +256,7 @@ impl Downloads {
             urls: Vec::new(),
             skipped: Vec::new(),
             enter_waits: false,
+            awaiting_tools: None,
             editing: false,
             last_text: String::new(),
             formats: None,
@@ -447,24 +450,24 @@ impl Downloads {
             flat_playlist: true,
             cookies: Some(settings.cookies.clone()),
             proxy: settings.proxy.clone(),
-            // the deno set in settings, else the detected one, as downloads get it (AppState::job_spec)
-            js_runtime: settings
-                .tool_paths
-                .deno
-                .clone()
-                .or_else(|| {
-                    self.app
-                        .tools
-                        .read(cx)
-                        .get(domain::ToolKind::Deno)
-                        .and_then(|s| s.path.clone())
-                })
-                .map(|p| ("deno".to_string(), p)),
+            // the same runtime downloads get (AppState::job_spec)
+            js_runtime: self.app.js_runtime(cx),
         }
     }
 
     /// Reads the field: every link is probed and the card follows the results.
     pub(crate) fn begin(&mut self, cx: &mut Context<Self>) {
+        // a link handed over at start (command line, deep link) arrives before detection: without
+        // the runtime its probe would fall back to the slower built-in QuickJS
+        if !self.app.tools.read(cx).detected() {
+            self.awaiting_tools = Some(cx.observe(&self.app.tools, |this, tools, cx| {
+                if tools.read(cx).detected() {
+                    this.awaiting_tools = None;
+                    this.begin(cx);
+                }
+            }));
+            return;
+        }
         let text = self.intake.read(cx).text().to_owned();
         let split = split_urls(&text);
         // a link that stays keeps its probe (a failed one is read again)

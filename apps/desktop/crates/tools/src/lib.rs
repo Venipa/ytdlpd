@@ -1,4 +1,5 @@
-//! External tools for ytdlpd: detect, download (ffmpeg, ffprobe, deno) and update yt-dlp.
+//! External tools for ytdlpd: detect (ffmpeg, ffprobe, aria2c, a JS runtime), download (ffmpeg,
+//! ffprobe) and update yt-dlp.
 //! No gpui. Network code is async and must run on a tokio runtime.
 mod fetch;
 pub mod matrix;
@@ -336,69 +337,75 @@ pub async fn detect(tool: Tool, dirs: &Dirs, settings_path: Option<&Path>) -> Op
 
 // ---- JS runtimes ----
 
-/// A JavaScript runtime yt-dlp can use.
+/// An installed JavaScript runtime yt-dlp can use for YouTube. None found: the app's built-in
+/// QuickJS (engine `jsc`) solves instead, so none is ever downloaded.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JsRuntime {
-    /// yt-dlp key: deno, node, bun or quickjs.
+    /// yt-dlp key: bun, node or deno.
     pub name: &'static str,
+    pub source: Source,
     pub path: PathBuf,
     pub version: String,
 }
 
-fn at_least(version: &str, (maj, min): (u32, u32)) -> bool {
-    let mut p = version
+/// `version` (`v22.3.0`, `1.2.11`) against `other`, over as many parts as `other` has.
+fn cmp_version(version: &str, other: &[u32]) -> std::cmp::Ordering {
+    let parts: Vec<u32> = version
         .trim_start_matches('v')
-        .split('.')
-        .map(|s| s.parse::<u32>().unwrap_or(0));
-    (p.next().unwrap_or(0), p.next().unwrap_or(0)) >= (maj, min)
+        .split(['.', '-', '+'])
+        .map(|s| s.parse().unwrap_or(0))
+        .collect();
+    (0..other.len())
+        .map(|i| parts.get(i).copied().unwrap_or(0))
+        .cmp(other.iter().copied())
 }
 
-/// yt-dlp `js_runtimes` option value: `{"deno": {"path": ...}, ...}` in preference order.
-pub fn js_runtimes_dict(rt: &[JsRuntime]) -> serde_json::Value {
-    rt.iter()
-        .map(|r| (r.name.to_string(), serde_json::json!({ "path": r.path })))
-        .collect::<serde_json::Map<_, _>>()
-        .into()
+fn at_least(version: &str, min: &[u32]) -> bool {
+    cmp_version(version, min).is_ge()
 }
 
-/// Detect usable runtimes: deno >= 2.3 (settings, PATH, managed), node >= 22, bun, quickjs on PATH.
-pub async fn js_runtimes(dirs: &Dirs, deno_settings_path: Option<&Path>) -> Vec<JsRuntime> {
-    let mut out = Vec::new();
-    if let Some(s) = detect(Tool::Deno, dirs, deno_settings_path).await
-        && at_least(&s.version, (2, 3))
+/// The runtime to use: the deno picked in settings, else bun, node, deno, each at yt-dlp's
+/// minimum version (bun 1.2.11, node 22, deno 2.3). A bun past 1.3.14 is still used (owner
+/// 2026-12-08): yt-dlp only warns that it no longer supports it. Deno is also looked for in its
+/// well-known dirs and an older managed install.
+pub async fn js_runtime(dirs: &Dirs, deno_settings_path: Option<&Path>) -> Option<JsRuntime> {
+    const DENO_MIN: &[u32] = &[2, 3];
+    if let Some(p) = deno_settings_path
+        && let Some(v) = probe(Tool::Deno, p).await
+        && at_least(&v, DENO_MIN)
     {
-        out.push(JsRuntime {
+        return Some(JsRuntime {
             name: "deno",
-            path: s.path,
-            version: s.version,
+            source: Source::Custom,
+            path: p.to_path_buf(),
+            version: v,
         });
     }
-    let others = [
-        ("node", "node", "--version", Some((22, 0))),
-        ("bun", "bun", "--version", None),
-        ("quickjs", "qjs", "--help", None),
-        ("quickjs", "quickjs", "--help", None),
-    ];
-    for (name, bin, arg, min) in others {
-        if out.iter().any(|r| r.name == name) {
-            continue;
-        }
-        for path in on_path(&exe(bin)) {
-            if let Some(v) = run_probe(&path, &[arg])
+    for (name, min) in [("bun", &[1, 2, 11][..]), ("node", &[22][..])] {
+        for path in on_path(&exe(name)) {
+            if let Some(v) = run_probe(&path, &["--version"])
                 .await
                 .and_then(|o| parse_version(name, &o))
-                && min.is_none_or(|m| at_least(&v, m))
+                && at_least(&v, min)
             {
-                out.push(JsRuntime {
+                return Some(JsRuntime {
                     name,
+                    source: Source::Path,
                     path,
                     version: v,
                 });
-                break;
             }
         }
     }
-    out
+    detect(Tool::Deno, dirs, None)
+        .await
+        .filter(|s| at_least(&s.version, DENO_MIN))
+        .map(|s| JsRuntime {
+            name: "deno",
+            source: s.source,
+            path: s.path,
+            version: s.version,
+        })
 }
 
 // ---- ensure / install ----
@@ -459,10 +466,6 @@ async fn resolve(ctx: &Ctx, plan: &matrix::Plan) -> Result<(String, String)> {
             )?;
             Ok((final_url, sha))
         }
-        Kind::Direct { url, sha_url } => Ok((
-            url.clone(),
-            matrix::parse_checksum(&get_text(ctx, sha_url).await?, None)?,
-        )),
     }
 }
 
@@ -496,7 +499,11 @@ async fn install(
     dirs: &Dirs,
     progress: ProgressFn<'_>,
 ) -> Result<ToolStatus> {
-    anyhow::ensure!(tool != Tool::Aria2c, "ytdlpd does not download aria2c");
+    anyhow::ensure!(
+        !matches!(tool, Tool::Aria2c | Tool::Deno),
+        "ytdlpd does not download {}",
+        tool.id()
+    );
     let plan = matrix::plan(tool, ctx.target, ctx.mirror.as_deref());
     let (tools_dir, dl_dir) = (dirs.tools(), dirs.dl());
     std::fs::create_dir_all(&tools_dir).context("cannot create tools dir")?;
