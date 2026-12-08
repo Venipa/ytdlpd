@@ -5,6 +5,7 @@ installed, and a fix for yt-dlp's preprocessed player cache.
 """
 import os
 import threading
+import time
 
 from yt_dlp.extractor.youtube.jsc._builtin.ejs import EJSBaseJCP
 from yt_dlp.extractor.youtube.jsc.provider import (
@@ -23,6 +24,7 @@ except ImportError:
 # support rotation"). Without it every video preprocesses the 2-4 MB player again: deno 0.5 s,
 # QuickJS 4 s; cached it is 0.13-0.26 s. Rotation is `_prune` below.
 EJSBaseJCP._ENABLE_PREPROCESSED_PLAYER_CACHE = True
+_FRESH_SECS = 60  # files younger than this are left alone
 _KEEP_PLAYERS = 5  # YouTube serves several players at once (2 seen within a minute)
 
 
@@ -38,6 +40,9 @@ def _prune(cache_dir):
     for name in names:
         path = os.path.join(cache_dir, name)
         try:
+            # another worker may still be writing it (its head is empty or partial)
+            if time.time() - os.path.getmtime(path) < _FRESH_SECS:
+                continue
             with open(path, 'rb') as f:
                 head = f.read(64)
             if stamp in head:
