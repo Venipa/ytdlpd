@@ -122,6 +122,8 @@ pub struct Updates {
     folder: PathBuf,
     /// The verified (and prepared) package while `Ready`.
     staged: Option<PathBuf>,
+    /// SHA-256 of the staged package as the release lists it; checked again right before it runs.
+    staged_sum: Option<String>,
     install_on_quit: bool,
     last_checked: Option<i64>,
     updated: bool,
@@ -161,6 +163,7 @@ impl Updates {
                 // another channel offers other builds: forget what this one found
                 this.task = None;
                 this.staged = None;
+                this.staged_sum = None;
                 this.set(UpdateState::Idle, cx);
                 this.check(cx);
             } else if now.1 == UpdateMode::Automatic
@@ -172,6 +175,7 @@ impl Updates {
         let quit = cx.on_app_quit(|this, _| {
             if this.install_on_quit
                 && let (UpdateState::Ready(_), Some(path)) = (&this.state, &this.staged)
+                && intact(path, this.staged_sum.as_deref())
                 && let Err(error) = (this.launch)(path, false)
             {
                 log::warn!("updates: cannot install on quit: {error:#}");
@@ -226,6 +230,7 @@ impl Updates {
             api,
             folder,
             staged: None,
+            staged_sum: None,
             install_on_quit: false,
             last_checked: None,
             updated: false,
@@ -311,19 +316,31 @@ impl Updates {
         self.set(UpdateState::Checking, cx);
         let work = self.io.spawn(async move {
             let found = find(&http, &url, channel).await;
-            // a package an earlier run verified (only verified files get their final name) is ready at once
+            // a package an earlier run kept is ready at once, after its checksum is checked again:
+            // the updates folder is the user's to write in
             let earlier = match &found {
-                Ok(Some(r)) => r
-                    .asset
-                    .as_ref()
-                    .map(|a| folder.join(&a.name))
-                    .filter(|p| p.is_file()),
+                Ok(Some(Release {
+                    asset: Some(asset),
+                    sums: Some(sums),
+                    ..
+                })) => Some((folder.join(&asset.name), asset.name.clone(), sums.clone()))
+                    .filter(|(p, ..)| p.is_file()),
                 _ => None,
             };
-            let staged = match earlier {
-                Some(path) => prepared(path).await.ok(),
-                None => None,
-            };
+            let mut staged = None;
+            if let Some((path, name, sums)) = earlier
+                && let Ok(sum) = listed_sum(&http, &sums, &name).await
+            {
+                match intact(&path, Some(&sum)) {
+                    true => staged = prepared(path).await.ok().map(|p| (p, sum)),
+                    false => {
+                        log::warn!(
+                            "updates: {name} changed since it was checked; downloading again"
+                        );
+                        std::fs::remove_file(&path).ok();
+                    }
+                }
+            }
             (found, staged)
         });
         self.task = Some(cx.spawn(async move |this, cx| {
@@ -339,7 +356,7 @@ impl Updates {
     fn checked(
         &mut self,
         found: Result<Option<Release>, UpdateError>,
-        staged: Option<PathBuf>,
+        staged: Option<(PathBuf, String)>,
         cx: &mut Context<Self>,
     ) {
         self.task = None;
@@ -359,7 +376,7 @@ impl Updates {
             Ok(Some(release)) => {
                 log::info!("updates: {} is available", release.version);
                 match staged {
-                    Some(path) if self.updates_itself => self.stage(release, path, cx),
+                    Some((path, sum)) if self.updates_itself => self.stage(release, path, sum, cx),
                     _ => {
                         self.set(UpdateState::Available(release), cx);
                         if self.wishes.1 == UpdateMode::Automatic && self.updates_itself {
@@ -403,11 +420,15 @@ impl Updates {
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<(u64, Option<u64>)>();
         let folder = self.folder.clone();
         let work = self.io.spawn(async move {
-            let path = fetch(&http, &asset, &sums, &folder, &tx).await?;
+            let (path, sum) = fetch(&http, &asset, &sums, &folder, &tx).await?;
             drop(tx);
-            prepared(path).await
+            Ok((prepared(path).await?, sum))
         });
+        let stop = work.abort_handle();
         self.task = Some(cx.spawn(async move |this, cx| {
+            // dropping this task (another channel was picked) must stop the download too: a second
+            // one writes the same .part file
+            let _stop = AbortOnDrop(stop);
             let progress = this.clone();
             let ticks = async {
                 while let Some(mut tick) = rx.next().await {
@@ -434,7 +455,7 @@ impl Updates {
             this.update(cx, |this, cx| {
                 this.task = None;
                 match result {
-                    Ok(path) => this.stage(release, path, cx),
+                    Ok((path, sum)) => this.stage(release, path, sum, cx),
                     Err(error) => {
                         log::warn!("updates: download of {} failed: {error:?}", release.version);
                         this.set(failed(error, Some(release)), cx)
@@ -445,13 +466,14 @@ impl Updates {
         }));
     }
 
-    fn stage(&mut self, release: Release, path: PathBuf, cx: &mut Context<Self>) {
+    fn stage(&mut self, release: Release, path: PathBuf, sum: String, cx: &mut Context<Self>) {
         log::info!(
             "updates: {} is ready ({})",
             release.version,
             path.file_name().unwrap_or_default().to_string_lossy()
         );
         self.staged = Some(path);
+        self.staged_sum = Some(sum);
         self.set(UpdateState::Ready(release), cx);
     }
 
@@ -489,6 +511,11 @@ impl Updates {
             return;
         };
         let release = release.clone();
+        if !intact(&path, self.staged_sum.as_deref()) {
+            log::warn!("updates: the package changed since it was checked; not installing it");
+            self.staged = None;
+            return self.set(failed(UpdateError::Checksum, Some(release)), cx);
+        }
         if let Err(error) = (self.launch)(&path, true) {
             log::warn!("updates: cannot start the installer: {error:#}");
             return self.set(failed(UpdateError::Install, Some(release)), cx);
@@ -513,6 +540,15 @@ async fn prepared(path: PathBuf) -> Result<PathBuf, UpdateError> {
             log::warn!("updates: cannot prepare the update: {error:#}");
             UpdateError::Install
         })
+}
+
+/// Aborts a tokio task when dropped (a dropped `JoinHandle` lets it run on).
+struct AbortOnDrop(tokio::task::AbortHandle);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 fn newer(a: &str, b: &str) -> bool {
@@ -593,26 +629,14 @@ async fn fetch(
     sums: &str,
     folder: &Path,
     progress: &futures::channel::mpsc::UnboundedSender<(u64, Option<u64>)>,
-) -> Result<PathBuf, UpdateError> {
+) -> Result<(PathBuf, String), UpdateError> {
     let broke = |at: u64| {
         move |e: reqwest::Error| {
             log::warn!("updates: download broke off at {at} bytes: {e}");
             UpdateError::Download { at }
         }
     };
-    let listed = http
-        .get(sums)
-        .send()
-        .await
-        .and_then(|r| r.error_for_status())
-        .map_err(broke(0))?
-        .text()
-        .await
-        .map_err(broke(0))?;
-    let expected = expected_sum(&listed, &asset.name).ok_or_else(|| {
-        log::warn!("updates: {SUMS} lists no checksum for {}", asset.name);
-        UpdateError::Checksum
-    })?;
+    let expected = listed_sum(http, sums, &asset.name).await?;
     let mut response = http
         .get(&asset.browser_download_url)
         .send()
@@ -658,5 +682,53 @@ async fn fetch(
     }
     let path = folder.join(&asset.name);
     std::fs::rename(&part, &path).map_err(disk)?;
-    Ok(path)
+    Ok((path, expected))
+}
+
+/// The checksum `SHA256SUMS.txt` at `sums` lists for `name`.
+async fn listed_sum(http: &reqwest::Client, sums: &str, name: &str) -> Result<String, UpdateError> {
+    let unread = |e: reqwest::Error| {
+        log::warn!("updates: cannot read {SUMS}: {e}");
+        UpdateError::Download { at: 0 }
+    };
+    let listed = http
+        .get(sums)
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+        .map_err(unread)?
+        .text()
+        .await
+        .map_err(unread)?;
+    expected_sum(&listed, name).ok_or_else(|| {
+        log::warn!("updates: {SUMS} lists no checksum for {name}");
+        UpdateError::Checksum
+    })
+}
+
+/// Whether the package at `path` still has the checksum it was verified with. A package that is
+/// not one file (the `.app` copied off a macOS dmg) cannot be checked again and passes.
+// shortcut: hashes on the calling thread (~0.3 s for the 100 MB setup), fine at relaunch and quit.
+fn intact(path: &Path, sum: Option<&str>) -> bool {
+    let Some(sum) = sum else { return false };
+    if !path.is_file() {
+        return true;
+    }
+    let hashed = std::fs::File::open(path).and_then(|mut f| {
+        use std::io::Read as _;
+        let (mut hasher, mut buf) = (Sha256::new(), vec![0u8; 1 << 16]);
+        loop {
+            match f.read(&mut buf)? {
+                0 => break Ok(hasher.finalize()),
+                n => hasher.update(&buf[..n]),
+            }
+        }
+    });
+    match hashed {
+        Ok(h) => h.iter().map(|b| format!("{b:02x}")).collect::<String>() == sum,
+        Err(e) => {
+            log::warn!("updates: cannot check the package again: {e}");
+            false
+        }
+    }
 }
