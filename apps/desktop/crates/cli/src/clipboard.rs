@@ -14,8 +14,12 @@ pub trait ClipboardRead {
 pub fn candidates(text: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for tok in text.split_whitespace() {
-        let tok =
-            tok.trim_matches(|c: char| matches!(c, '<' | '>' | '"' | '\'' | '(' | ')' | ',' | ';'));
+        let tok = tok.trim_matches(|c: char| matches!(c, '<' | '>' | '"' | '\'' | ',' | ';'));
+        let mut tok = tok.trim_start_matches('(');
+        // a `)` belongs to the link when it closes a `(` inside it (wikipedia `Rust_(language)`)
+        while tok.ends_with(')') && tok.matches(')').count() > tok.matches('(').count() {
+            tok = &tok[..tok.len() - 1];
+        }
         if let Some(u) = http_url(tok).filter(|u| !out.contains(u)) {
             out.push(u);
         }
@@ -61,6 +65,12 @@ mod tests {
     fn clipboard_candidates() {
         let t = "see (https://a.b/x), and https://a.b/x again\nhttp://c.d/y?z=1 ftp://no javascript:x file:///x plain words";
         assert_eq!(candidates(t), ["https://a.b/x", "http://c.d/y?z=1"]);
+        assert_eq!(
+            candidates(
+                "(https://en.wikipedia.org/wiki/Rust_(language)) https://en.wikipedia.org/wiki/Rust_(language)"
+            ),
+            ["https://en.wikipedia.org/wiki/Rust_(language)"]
+        );
         assert!(candidates("").is_empty() && candidates("hello world").is_empty());
         let many: String = (0..50).map(|i| format!("https://a.b/{i} ")).collect();
         assert_eq!(candidates(&many).len(), LIMIT);
