@@ -219,6 +219,8 @@ impl ToolsApi for RealTools {
                 ));
             }
             let active = active.map(PathBuf::from);
+            // an ffmpeg install sweeps the shared download dir: do not run beside it
+            let _one = INSTALL.lock().await;
             // the running one is already the latest: install nothing over it
             let update =
                 ::tools::check_ytdlp_update(&dirs, site_version(active.as_deref()).as_deref())
