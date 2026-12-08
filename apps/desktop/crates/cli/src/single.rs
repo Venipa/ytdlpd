@@ -61,8 +61,15 @@ pub fn claim(
         Ok(l) => l,
         Err(e) => {
             // Windows reports an occupied pipe with an error other than AddrInUse
-            if hand_over(name.clone(), request) {
-                return Instance::Running;
+            match hand_over(name.clone(), request) {
+                Some(true) => return Instance::Running,
+                // it is there but slow: the request may still land, and taking its socket over
+                // would leave two instances
+                Some(false) => {
+                    log::warn!("single: the running instance did not answer in time");
+                    return Instance::Running;
+                }
+                None => {}
             }
             if e.kind() != ErrorKind::AddrInUse {
                 log::error!("single: cannot own the instance socket: {e:#}");
@@ -111,12 +118,13 @@ fn serve(conn: Stream, on_request: &dyn Fn(Request)) {
     }
 }
 
-fn hand_over(name: Name<'_>, request: &Request) -> bool {
+/// `None`: no instance could be reached; `Some(answered)` otherwise.
+fn hand_over(name: Name<'_>, request: &Request) -> Option<bool> {
     let conn = match Stream::connect(name) {
         Ok(c) => c,
         Err(e) => {
             log::warn!("single: cannot reach the running instance: {e:#}");
-            return false;
+            return None;
         }
     };
     // Not every platform's local socket supports a read timeout (Windows pipes do not), so the
@@ -131,7 +139,7 @@ fn hand_over(name: Name<'_>, request: &Request) -> bool {
             );
         done.send(ok).ok();
     });
-    answered.recv_timeout(ANSWER).unwrap_or(false)
+    Some(answered.recv_timeout(ANSWER).unwrap_or(false))
 }
 
 /// The socket as a file in a folder only this user can enter.
@@ -313,5 +321,18 @@ mod tests {
         assert_eq!(claim(&sock, &req, |_| {}), Instance::Running);
         assert!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
         assert_eq!(rx.recv_timeout(Duration::from_secs(1)).unwrap(), req);
+    }
+
+    #[test]
+    fn a_slow_instance_keeps_its_socket() {
+        let sock = format!("ytdlpd-test-slow-{}.sock", std::process::id());
+        // the first instance takes longer than ANSWER to handle a request
+        let first = claim(&sock, &Request::Show, |_| {
+            std::thread::sleep(ANSWER + Duration::from_millis(700))
+        });
+        assert_eq!(first, Instance::First);
+        assert_eq!(claim(&sock, &Request::Show, |_| {}), Instance::Running);
+        // still the first instance's socket: a third launch reaches it too
+        assert_eq!(claim(&sock, &Request::Show, |_| {}), Instance::Running);
     }
 }
