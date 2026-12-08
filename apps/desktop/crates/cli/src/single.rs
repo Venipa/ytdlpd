@@ -153,7 +153,35 @@ fn name(socket: &str) -> io::Result<Name<'static>> {
 #[cfg(windows)]
 fn name(socket: &str) -> io::Result<Name<'static>> {
     use interprocess::local_socket::{GenericNamespaced, ToNsName as _};
-    socket.to_owned().to_ns_name::<GenericNamespaced>()
+    // pipe names are machine wide: scope by user so a second account does not meet the first one's pipe
+    scoped(socket, &user_sid()?).to_ns_name::<GenericNamespaced>()
+}
+
+/// `socket` with the user's identity appended, reduced to letters, digits and `-`.
+#[cfg(windows)]
+fn scoped(socket: &str, user: &str) -> String {
+    let user: String = user
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    format!("{socket}-{user}")
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    #[test]
+    fn pipe_name_is_per_user() {
+        assert_eq!(
+            super::scoped("ytdlpd.sock", "S-1-5-21-1"),
+            "ytdlpd.sock-S-1-5-21-1"
+        );
+        assert_ne!(
+            super::scoped("a", "S-1-5-21-1"),
+            super::scoped("a", "S-1-5-21-2")
+        );
+        assert_eq!(super::scoped("a", r"x\y z"), "a-x-y-z");
+        assert!(super::user_sid().unwrap().starts_with("S-1-"));
+    }
 }
 
 /// The user's runtime folder (readable by this user alone); the cache folder without one.
