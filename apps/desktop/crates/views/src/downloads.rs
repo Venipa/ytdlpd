@@ -1664,14 +1664,6 @@ pub fn error_text_of_in(code: &str, cx: &App) -> SharedString {
     }
 }
 
-/// The same for a code read from a stored row.
-pub fn error_text_of(code: &str) -> SharedString {
-    match ErrorCode::from_str(code) {
-        Ok(code) => error_text(code),
-        Err(_) => i18n::lookup("dl-err-unknown", None),
-    }
-}
-
 /// The Fluent key of a code's short cause, used until `err-*` ships.
 fn short_key(code: &str) -> &'static str {
     match code {

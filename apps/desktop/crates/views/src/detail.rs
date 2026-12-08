@@ -263,7 +263,7 @@ impl Downloads {
                 .map(|fix| (fix, false))
                 .or_else(|| fixes.queued(s.id).map(|fix| (fix, true)))
         };
-        let (status_label, tone) = crate::rows::status_text(s, fixing, &theme);
+        let (status_label, tone) = crate::rows::status_text(s, fixing, &theme, cx);
         // the error box under the actions carries the reason, the header only the state
         let status_label = match status {
             DownloadStatus::Failed => t!("dl-status-failed"),

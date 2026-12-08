@@ -13,7 +13,7 @@ use ui::{
     ProgressRule, Rule, Text, Thumbnail, Tipped as _, tabular,
 };
 
-use crate::downloads::{Downloads, Line, error_text_of};
+use crate::downloads::{Downloads, Line, error_text_of_in};
 use crate::format;
 
 /// How much of the paper a paused row's title keeps.
@@ -55,6 +55,7 @@ pub(crate) fn status_text(
     s: &DownloadSummary,
     fixing: Option<(domain::FixChain, bool)>,
     theme: &ui::Theme,
+    cx: &gpui::App,
 ) -> (SharedString, Hsla) {
     let pencil = theme.muted_foreground;
     match fixing {
@@ -96,16 +97,16 @@ pub(crate) fn status_text(
         DownloadStatus::Completed if s.file_missing => (t!("dl-file-missing"), theme.danger),
         DownloadStatus::Completed => (t!("dl-status-done"), pencil),
         // the red words and the alert glyph already say it failed: the cell says why, briefly
-        DownloadStatus::Failed => (short_reason(&failure(s)), theme.danger),
+        DownloadStatus::Failed => (short_reason(&failure(s, cx)), theme.danger),
         DownloadStatus::Cancelled => (t!("dl-status-cancelled"), pencil),
     }
 }
 
 /// Why a failed row failed, in full.
-fn failure(s: &DownloadSummary) -> SharedString {
+fn failure(s: &DownloadSummary, cx: &gpui::App) -> SharedString {
     s.error_code
         .as_deref()
-        .map(error_text_of)
+        .map(|code| error_text_of_in(code, cx))
         .unwrap_or_else(|| t!("dl-err-unknown"))
 }
 
@@ -497,7 +498,7 @@ impl Downloads {
                 .map(|fix| (fix, false))
                 .or_else(|| fixes.queued(id).map(|fix| (fix, true)))
         };
-        let (status, tone) = status_text(s, fixing, &theme);
+        let (status, tone) = status_text(s, fixing, &theme, cx);
         let (size, speed, eta) = self.numbers(s, cx);
         // a running fix shows its own progress, as a download does
         let fix_share = self.app.fixes.read(cx).progress(id);
@@ -540,7 +541,7 @@ impl Downloads {
         };
         // the cell keeps the reason short; the whole message is a hover away
         let why = (s.status == DownloadStatus::Failed).then(|| {
-            let reason = failure(s);
+            let reason = failure(s, cx);
             t!("dl-status-failed-why", reason = reason.as_ref())
         });
         let row = self
