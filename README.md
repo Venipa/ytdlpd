@@ -34,8 +34,8 @@ ytdlpd replaces the earlier Electron app (the v0.x releases in this repository).
 
 | | ytdlpd | Old Electron app |
 |---|---|---|
-| Memory, idle | **124 MB** in 1 process | 291 MB in 4 processes |
-| CPU, idle | **0.3 %** | 0.9 % |
+| Memory, idle | **83 MB** in 1 process | 291 MB in 4 processes |
+| CPU, idle | **0 %** | 0.9 % |
 | On disk: app + tools it downloads | **136 + 205 MB** | 485 + 94 MB |
 | Installer size (Windows / macOS / Linux) | **31 / 89 / 61 MB** | 122 / 159 / 174 MB |
 | Builds | Windows x64, macOS Apple silicon and Intel, Linux x64 and arm64 (5) | Windows x64, macOS Apple silicon, Linux x64 (3) |
@@ -46,7 +46,7 @@ ytdlpd replaces the earlier Electron app (the v0.x releases in this repository).
 | Progress updates | At most four a second, latest wins | Re-renders on every tick |
 | Clipboard | Reads only; site rules decide whether a link is added, offered or ignored | Wipes the clipboard |
 | yt-dlp options | The common ones as settings; no free-form arguments | Free-form, split on spaces |
-| Site support and speed | Same as yt-dlp | Same as yt-dlp |
+| Site support and speed | Custom solver runtime + yt-dlp plugin (reduces solve/grab time significantly) | Same as yt-dlp |
 
 <sub>ytdlpd v1.0.4 against ytdlp-gui v0.15.3, release builds on an Apple silicon Mac. Memory is the physical footprint (as Activity Monitor shows it) of all the app's processes; CPU is the average over 30 s after start, with nothing downloading. ytdlpd's tools are ffmpeg, ffprobe and a JavaScript runtime (deno); the old app's are ffmpeg. Installer sizes are the release downloads (macOS: Apple silicon, Linux: x64 AppImage).</sub>
 
