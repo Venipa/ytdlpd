@@ -209,6 +209,13 @@ fn settings_round_trip_invalid_json_and_reload(cx: &mut TestAppContext) {
     });
     assert_eq!(value, 7);
     assert!(error.unwrap().contains("invalid settings.json"));
+    // the broken file is kept aside, and a save with no edit pending does not overwrite it
+    assert_eq!(
+        std::fs::read_to_string(path.with_extension("json.bad")).unwrap(),
+        "{ not json"
+    );
+    settings.update(cx, |s, _| s.save_now());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ not json");
     std::fs::write(&path, "{}").unwrap();
     settings.update(cx, |s, cx| s.reload(cx));
     assert!(settings.read_with(cx, |s, _| s.error().is_none()));

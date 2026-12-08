@@ -28,6 +28,19 @@ pub struct AppSettings {
 
 impl EventEmitter<SettingsChanged> for AppSettings {}
 
+/// Copies a settings.json that did not load to `settings.json.bad`, so an edit saved over it
+/// later does not lose what the user wrote.
+fn keep_bad(path: &std::path::Path) {
+    let bad = path.with_extension("json.bad");
+    match std::fs::copy(path, &bad) {
+        Ok(_) => log::warn!(
+            "settings: kept the file that did not load as {}",
+            bad.display()
+        ),
+        Err(e) => log::warn!("settings: cannot keep the file that did not load: {e}"),
+    }
+}
+
 impl AppSettings {
     /// Loads `path` (defaults when missing) and starts watching its directory.
     pub fn new(path: PathBuf, cx: &mut Context<Self>) -> Self {
@@ -35,6 +48,7 @@ impl AppSettings {
         if let Some(error) = &loaded.error {
             let error = error.replace(&path.display().to_string(), "settings.json");
             log::warn!("settings: {error}, using defaults");
+            keep_bad(&path);
         }
         let mut this = Self {
             settings: loaded.settings,
@@ -101,6 +115,7 @@ impl AppSettings {
         self.error = loaded.error;
         if self.error.is_some() {
             log::warn!("settings: {}", self.error.as_deref().unwrap_or_default());
+            keep_bad(&self.path);
             cx.notify();
         } else if loaded.settings != self.settings {
             self.settings = loaded.settings;
@@ -128,9 +143,12 @@ impl AppSettings {
         }));
     }
 
-    /// Writes immediately (atomic), e.g. at shutdown.
+    /// Writes a pending edit immediately (atomic), e.g. at shutdown. Without one nothing is
+    /// written: a settings.json that did not load stays as the user left it.
     pub fn save_now(&mut self) {
-        self.save = None;
+        if self.save.take().is_none() {
+            return;
+        }
         if let Err(error) = self.settings.save(&self.path) {
             log::error!("settings: cannot save {}: {error:#}", self.path.display());
         }

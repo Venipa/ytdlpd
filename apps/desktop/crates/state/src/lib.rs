@@ -464,6 +464,10 @@ pub fn init(args: InitArgs, cx: &mut App) -> Result<AppState> {
     let cookies = CookieFiles::new(&paths.data);
     cookies.sweep_runs();
     settings.update(cx, |s, cx| {
+        // a settings.json that did not load names no cookie sets: pruning would delete them all
+        if s.error().is_some() {
+            return;
+        }
         let mut c = s.get().cookies.clone();
         if cookies.migrate(&mut c, clock.now_ms()) {
             s.update(|st| st.cookies = c, cx);
