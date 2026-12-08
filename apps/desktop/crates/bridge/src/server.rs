@@ -27,6 +27,51 @@ const ADD_PER_MIN: usize = 20;
 const CHECK_PER_MIN: usize = 120;
 const MAX_FAILS: u8 = 3;
 
+/// Refused handshakes any web page can cause: one log line per minute, with a count.
+static REFUSALS: std::sync::Mutex<Throttle> = std::sync::Mutex::new(Throttle {
+    last: None,
+    held: 0,
+});
+
+struct Throttle {
+    last: Option<Instant>,
+    held: u32,
+}
+
+impl Throttle {
+    /// Counts one event; `Some(n)` when a line is due, with `n` events since the last line.
+    fn hit(&mut self, now: Instant) -> Option<u32> {
+        self.held += 1;
+        if self
+            .last
+            .is_some_and(|t| now.duration_since(t) < Duration::from_secs(60))
+        {
+            return None;
+        }
+        self.last = Some(now);
+        Some(std::mem::take(&mut self.held))
+    }
+}
+
+#[cfg(test)]
+mod throttle_tests {
+    use super::*;
+
+    #[test]
+    fn refusals_log_once_a_minute_with_a_count() {
+        let mut t = Throttle {
+            last: None,
+            held: 0,
+        };
+        let t0 = Instant::now();
+        assert_eq!(t.hit(t0), Some(1));
+        for _ in 0..50 {
+            assert_eq!(t.hit(t0 + Duration::from_secs(5)), None);
+        }
+        assert_eq!(t.hit(t0 + Duration::from_secs(61)), Some(51));
+    }
+}
+
 pub(crate) async fn accept_loop(inner: Arc<Inner>, listener: TcpListener) {
     let mut ctl = inner.ctl.subscribe();
     let mut last_warn: Option<Instant> = None;
@@ -218,6 +263,14 @@ impl Conn {
                 id,
             ),
             "ping" => reply(Resp::Pong {}, id),
+            // the extension's Disconnect: forget this device so its token stops working
+            "unpair" => {
+                if let Some(h) = self.authed.clone() {
+                    self.inner.unpair(&h);
+                    log::info!("bridge: a device unpaired itself");
+                }
+                reply(Resp::Unpaired {}, id)
+            }
             "pair" => self.pair(id, s("code"), s("device")),
             "auth" => self.auth(id, s("token")),
             "check" => {
@@ -366,7 +419,14 @@ async fn session(inner: Arc<Inner>, stream: TcpStream) {
             Ok(resp)
         }
         Err(why) => {
-            log::warn!("bridge: refused a connection: {why}");
+            let hit = lock(&REFUSALS).hit(Instant::now());
+            match hit {
+                Some(1) => log::warn!("bridge: refused a connection: {why}"),
+                Some(n) => {
+                    log::warn!("bridge: refused {n} connections in the last minute, last: {why}")
+                }
+                None => {}
+            }
             Err(forbidden())
         }
     };

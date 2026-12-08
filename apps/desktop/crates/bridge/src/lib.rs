@@ -108,6 +108,18 @@ pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Inner {
+    /// Forgets the device with this token hash and tells its sockets to close.
+    pub(crate) fn unpair(&self, token_hash: &str) {
+        {
+            let mut s = lock(&self.store);
+            s.devices.retain(|d| d.hash != token_hash);
+            if let Err(e) = s.save() {
+                log::error!("bridge: {e:#}");
+            }
+        }
+        self.ctl.send(Ctl::Revoke(token_hash.into())).ok();
+    }
+
     /// Takes the live code if `given` matches; a wrong guess counts toward the 3-try burn.
     pub(crate) fn redeem(&self, given: &str) -> bool {
         let mut g = lock(&self.code);
@@ -237,14 +249,7 @@ impl Bridge {
 
     /// Unpairs the device with this token hash and closes its sockets with 4403.
     pub fn remove(&self, token_hash: &str) {
-        {
-            let mut s = lock(&self.inner.store);
-            s.devices.retain(|d| d.hash != token_hash);
-            if let Err(e) = s.save() {
-                log::error!("bridge: {e:#}");
-            }
-        }
-        self.inner.ctl.send(Ctl::Revoke(token_hash.into())).ok();
+        self.inner.unpair(token_hash);
     }
 
     /// Closes every socket (1001) and stops listening. Blocks up to half a second so the close

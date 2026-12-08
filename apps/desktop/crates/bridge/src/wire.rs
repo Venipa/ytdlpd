@@ -123,6 +123,7 @@ pub(crate) enum Resp {
         device: String,
     },
     Pong {},
+    Unpaired {},
     Checked(Checked),
     Added(Added),
     Error(WireError),

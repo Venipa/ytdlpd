@@ -593,6 +593,30 @@ async fn revoke_closes_the_socket_and_the_token() {
 }
 
 #[tokio::test]
+async fn unpair_forgets_the_device() {
+    let r = rig();
+    let token = pair(&r, A).await;
+    let mut ws = connect(&r, A).await;
+    call(&mut ws, json!({"type":"auth","token":token})).await;
+    assert_eq!(
+        call(&mut ws, json!({"type":"unpair"})).await["type"],
+        "unpaired"
+    );
+    assert!(r.bridge.devices().is_empty());
+    let mut again = connect(&r, A).await;
+    assert_eq!(
+        code_of(&call(&mut again, json!({"type":"auth","token":token})).await),
+        "bad_token"
+    );
+    // not signed in: refused
+    let mut anon = connect(&r, A).await;
+    assert_eq!(
+        code_of(&call(&mut anon, json!({"type":"unpair"})).await),
+        "unauthorized"
+    );
+}
+
+#[tokio::test]
 async fn connection_cap_and_stop() {
     let r = rig();
     let mut open = vec![];
