@@ -23,6 +23,7 @@ function fakeApp(o: { port?: number; instance: string; tokens?: string[]; code?:
           case "auth": return tokens.has(m.token) ? reply({ type: "auth_ok", device: "d" }) : err("bad_token");
           case "pair": if (m.code !== o.code) return err("bad_code"); tokens.add("tok-" + o.instance); return reply(o.paired ?? { type: "paired", token: "tok-" + o.instance, device: m.device });
           case "ping": return reply({ type: "pong" });
+          case "unpair": tokens.clear(); return reply({ type: "unpaired" });
           case "check": return reply({ type: "checked", url: m.url, supported: m.url.includes("youtube"), extractor: null, name: null, kind: "video", presets: [{ id: "video:1080", label: "Video 1080p" }], preset: "video:1080" });
           case "add": return reply({ type: "added", download: 1, state: "queued", duplicate: false });
         }
@@ -162,6 +163,41 @@ describe("client", () => {
     now = 10 * 60 * 1000 + 1;
     await c.check("https://example.com/x");
     expect(n()).toBe(2);
+  });
+
+  test("expired cache entries are deleted when a new one is added", async () => {
+    const a = fakeApp({ instance: "a", tokens: ["t"] });
+    closers.push(a.stop);
+    let now = 0;
+    const c = new Client({ ...opts(memory({ tokens: { a: "t" } }), [a.port]), now: () => now, pingMs: 60000 });
+    closers.push(() => c.close());
+    await c.connect();
+    await c.check("https://example.com/1");
+    await c.check("https://example.com/2");
+    expect((c as any).cache.size).toBe(2);
+    now = 10 * 60 * 1000 + 1;
+    await c.check("https://example.com/3");
+    expect((c as any).cache.size).toBe(1);
+  });
+
+  test("disconnect unpairs in the app, and still clears locally when offline", async () => {
+    const a = fakeApp({ instance: "a", tokens: ["t"] });
+    closers.push(a.stop);
+    const store = memory({ tokens: { a: "t" } });
+    const c = new Client(opts(store, [a.port]));
+    closers.push(() => c.close());
+    expect(await c.connect()).toBe("ready");
+    await c.disconnect();
+    expect(a.seen).toContain("unpair");
+    expect(a.tokens.size).toBe(0);
+    expect(store.data.tokens).toEqual({});
+    expect(c.state).toBe("unpaired");
+    // offline: the request fails, the local token is still dropped
+    const off = memory({ tokens: { a: "t" } });
+    const d = new Client(opts(off, [1]));
+    closers.push(() => d.close());
+    await d.disconnect();
+    expect(d.state).toBe("unpaired");
   });
 
   test("offline and not paired surface as error codes", async () => {

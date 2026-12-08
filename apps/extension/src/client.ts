@@ -246,8 +246,9 @@ export class Client {
     }
   }
 
-  /** Forget this instance's token and drop the connection. */
+  /** Unpair in the app (best effort), forget this instance's token and drop the connection. */
   async disconnect(): Promise<void> {
+    if (this.state === "ready") await this.request({ type: "unpair" }).catch(() => undefined);
     if (this.instance) {
       const t = await this.tokens();
       delete t[this.instance];
@@ -276,7 +277,9 @@ export class Client {
     const p = (async () => {
       await this.ready();
       const res = (await this.request({ type: "check", url })) as unknown as Checked;
-      this.cache.set(url, { res, t: this.o.now() });
+      const now = this.o.now();
+      for (const [u, e] of this.cache) if (now - e.t >= this.o.cacheMs) this.cache.delete(u);
+      this.cache.set(url, { res, t: now });
       return res;
     })().finally(() => this.inflight.delete(url));
     this.inflight.set(url, p);
