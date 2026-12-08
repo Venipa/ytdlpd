@@ -266,12 +266,21 @@ def merge(opts, args):
         base = yt_dlp.parse_options(['--ignore-config'])[3]
         new = yt_dlp.parse_options(['--ignore-config'] + list(args))[3]
         # the options the line names; `--retries 10` equals the default but must still win
-        given = optparse.Values()
-        create_parser().parse_args(['--ignore-config'] + list(args), values=given)
+        # parsed onto the parser's defaults: yt-dlp callbacks read the current value (`--add-headers`, `-o`)
+        class Tracking(optparse.Values):
+            def __setattr__(self, name, value):
+                if self.__dict__.get('_on'):
+                    self.__dict__.setdefault('_given', set()).add(name)
+                object.__setattr__(self, name, value)
+        parser = create_parser()
+        vals = Tracking(parser.get_default_values().__dict__)
+        vals.__dict__['_on'] = True
+        parser.parse_args(['--ignore-config'] + list(args), values=vals)
+        given = vals.__dict__.get('_given', set())
     except SystemExit:
         raise ValueError('invalid extra arguments: ' + ' '.join(args))
     for k, v in new.items():
-        if k in base and base[k] == v and not hasattr(given, k):
+        if k in base and base[k] == v and k not in given:
             continue
         if k == 'postprocessors':
             opts.setdefault(k, []).extend(p for p in v if p not in base.get(k, []))

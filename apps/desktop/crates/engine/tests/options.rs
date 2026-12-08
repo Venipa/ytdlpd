@@ -284,6 +284,29 @@ fn custom_arguments_win_even_at_yt_dlp_defaults() {
         assert_eq!(merged(&["--retries", "10"]), 10);
         // a line that does not name it leaves the setting alone
         assert_eq!(merged(&["--sleep-interval", "2"]), 3);
+        // callbacks that read the current value used to raise AttributeError
+        let opts = PyDict::new(py);
+        let args = ["--add-headers", "Referer:x", "-o", "thumbnail:foo"];
+        engine::worker::merge_args(&opts, &pyo3::types::PyList::new(py, args).unwrap()).unwrap();
+        let headers: String = opts
+            .get_item("http_headers")
+            .unwrap()
+            .unwrap()
+            .str()
+            .unwrap()
+            .to_string();
+        assert!(headers.to_lowercase().contains("referer"), "{headers}");
+        let outtmpl: String = opts
+            .get_item("outtmpl")
+            .unwrap()
+            .unwrap()
+            .str()
+            .unwrap()
+            .to_string();
+        assert!(
+            outtmpl.contains("thumbnail") && outtmpl.contains("foo"),
+            "{outtmpl}"
+        );
     });
 }
 
