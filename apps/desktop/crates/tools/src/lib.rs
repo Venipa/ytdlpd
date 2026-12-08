@@ -513,6 +513,30 @@ fn dir_name(version: &str) -> String {
         .collect()
 }
 
+/// Moves `from` to `to`. An existing `to` is renamed aside first and put back when the move fails,
+/// so a locked old install (a running ffmpeg.exe) is never left half deleted.
+fn swap_in(from: &Path, to: &Path) -> Result<()> {
+    let mut name = std::ffi::OsString::from(".tmp-old-");
+    name.push(to.file_name().unwrap_or_default());
+    let aside = to.with_file_name(name);
+    fetch::remove_dir_retry(&aside).context("cannot clear the old install")?;
+    let had_old = to.exists();
+    if had_old {
+        rename_retry(to, &aside).context("cannot replace old install")?;
+    }
+    if let Err(e) = rename_retry(from, to) {
+        if had_old {
+            let _ = rename_retry(&aside, to);
+        }
+        return Err(e).context("cannot move tool into place");
+    }
+    // the old copy is only garbage now
+    if let Err(e) = fetch::remove_dir_retry(&aside) {
+        log::warn!("tools: cannot remove the old install: {e}");
+    }
+    Ok(())
+}
+
 async fn install(
     ctx: &Ctx,
     tool: Tool,
@@ -563,8 +587,7 @@ async fn install(
         let (from, to) = (staged.clone(), dest.clone());
         tokio::task::spawn_blocking(move || -> Result<()> {
             std::fs::create_dir_all(to.parent().unwrap())?;
-            fetch::remove_dir_retry(&to).context("cannot replace old install")?;
-            rename_retry(&from, &to).context("cannot move tool into place")
+            swap_in(&from, &to)
         })
         .await
         .context("install task failed")??;

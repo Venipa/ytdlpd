@@ -464,3 +464,32 @@ fn reads_the_stored_path() {
         "{dirs:?}"
     );
 }
+
+#[test]
+fn swap_in_replaces_and_keeps_old_when_it_cannot_move() {
+    let t = tempfile::tempdir().unwrap();
+    let (old, new) = (t.path().join("1.0"), t.path().join("new"));
+    std::fs::create_dir_all(&old).unwrap();
+    std::fs::create_dir_all(&new).unwrap();
+    std::fs::write(old.join("ffmpeg.exe"), "old").unwrap();
+    std::fs::write(old.join("ffprobe.exe"), "old").unwrap();
+    std::fs::write(new.join("ffmpeg.exe"), "new").unwrap();
+    // a locked file (a running ffmpeg) makes the old folder impossible to move on Windows
+    #[cfg(windows)]
+    {
+        let _lock = std::fs::File::open(old.join("ffmpeg.exe")).unwrap();
+        assert!(crate::swap_in(&new, &old).is_err());
+        assert!(
+            old.join("ffprobe.exe").is_file(),
+            "old install must stay whole"
+        );
+        assert!(new.is_dir());
+    }
+    crate::swap_in(&new, &old).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(old.join("ffmpeg.exe")).unwrap(),
+        "new"
+    );
+    assert!(!old.join("ffprobe.exe").exists());
+    assert!(!t.path().join(".tmp-old-1.0").exists());
+}
