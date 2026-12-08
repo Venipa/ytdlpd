@@ -748,11 +748,12 @@ async fn listed_sum(
 }
 
 /// Whether the package at `path` still has the checksum it was verified with. A package that is
-/// not one file (the `.app` copied off a macOS dmg) cannot be checked again and passes.
+/// is a folder (the `.app` copied off a macOS dmg) cannot be checked again and passes; a missing
+/// package fails.
 // shortcut: hashes on the calling thread (~0.3 s for the 100 MB setup), fine at relaunch and quit.
 fn intact(path: &Path, sum: Option<&str>) -> bool {
     let Some(sum) = sum else { return false };
-    if !path.is_file() {
+    if path.is_dir() {
         return true;
     }
     let hashed = std::fs::File::open(path).and_then(|mut f| {

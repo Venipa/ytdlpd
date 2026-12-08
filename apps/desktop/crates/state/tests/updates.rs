@@ -215,6 +215,35 @@ fn a_package_changed_after_its_check_is_not_run(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_package_deleted_after_its_check_is_not_run(cx: &mut TestAppContext) {
+    let fixture = Fixture::start().unwrap();
+    let version = newer();
+    let name = package(&version);
+    fixture.release(&format!("v{version}"), false, &[(&name, b"pkg")], None);
+    let r = rig(cx, &fixture.base, UpdateMode::Manual, UpdateChannel::Stable);
+    r.updates.update(cx, |u, cx| u.check(cx));
+    settle(cx, "available", |cx| {
+        matches!(state(cx, &r), UpdateState::Available(_))
+    });
+    r.updates.update(cx, |u, cx| u.download(cx));
+    settle(cx, "ready", |cx| {
+        matches!(state(cx, &r), UpdateState::Ready(_))
+    });
+    std::fs::remove_file(r.folder.path().join(&name)).unwrap();
+    r.updates.update(cx, |u, cx| u.relaunch(cx));
+    settle(cx, "refused", |cx| {
+        matches!(
+            state(cx, &r),
+            UpdateState::Failed {
+                error: UpdateError::Checksum,
+                ..
+            }
+        )
+    });
+    assert!(r.launched.lock().unwrap().is_empty());
+}
+
+#[gpui::test]
 fn automatic_mode_downloads_by_itself_and_install_on_quit_is_a_toggle(cx: &mut TestAppContext) {
     let fixture = Fixture::start().unwrap();
     let version = newer();
