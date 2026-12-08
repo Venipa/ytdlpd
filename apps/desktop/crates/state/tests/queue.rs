@@ -246,6 +246,29 @@ fn retry_same_row(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn cancel_deletes_partials_after_the_worker_exits(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let part = dir.path().join("a.mp4.part");
+    std::fs::write(&part, b"half").unwrap();
+    let r = rig(cx, |_| {}, |_, _| {});
+    let a = r.enqueue(cx, "https://a.com/1");
+    settle(cx, "started", |_| r.started().len() == 1);
+    r.backend.send(a, JobEvent::Phase("downloading".into()));
+    r.backend.send(
+        a,
+        JobEvent::Files(vec![part.to_string_lossy().into_owned()]),
+    );
+    cx.run_until_parked();
+    r.act(cx, |d, cx| d.cancel(a, cx));
+    cx.run_until_parked();
+    assert_eq!(r.row(cx, a).status, DownloadStatus::Cancelled);
+    assert!(
+        !part.exists(),
+        "the partial file is removed once the kill resolved"
+    );
+}
+
+#[gpui::test]
 fn pause_resume_cancel_kill_workers(cx: &mut TestAppContext) {
     let r = rig(cx, |_| {}, |_, _| {});
     let a = r.enqueue(cx, "https://a.com/1");

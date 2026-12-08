@@ -513,11 +513,20 @@ impl Downloads {
         let (reason, phase) = (row.status_reason.clone(), row.phase.clone());
         let clear_error = row.error_code.is_none();
 
-        if fx.kill_worker {
-            self.kill(id, cx);
-        }
-        if fx.delete_partials {
-            self.delete_partials(id);
+        let kill = fx.kill_worker.then(|| self.kill(id)).flatten();
+        let files = match fx.delete_partials {
+            true => self.partials.remove(&id).unwrap_or_default(),
+            false => Vec::new(),
+        };
+        if kill.is_some() || !files.is_empty() {
+            // the worker holds its partial files open; Windows refuses to delete them until it exits
+            cx.spawn(async move |_, _| {
+                if let Some(kill) = kill {
+                    kill.await;
+                }
+                delete_files(files);
+            })
+            .detach();
         }
         if to.is_terminal() || to == DownloadStatus::Paused || to == DownloadStatus::Queued {
             self.live.remove(&id);
@@ -538,27 +547,10 @@ impl Downloads {
         Some(fx)
     }
 
-    fn kill(&mut self, id: DownloadId, cx: &mut Context<Self>) {
-        if let Some(job) = self.jobs.remove(&id)
-            && let Some(handle) = job.handle
-        {
-            let kill = self.backend.kill(handle);
-            cx.spawn(async move |_, _| kill.await).detach();
-        }
-    }
-
-    fn delete_partials(&mut self, id: DownloadId) {
-        let files = self.partials.remove(&id).unwrap_or_default();
-        if !files.is_empty() {
-            // shortcut: sync delete of a few files on the gpui thread, move to Io if cleanup gets heavy.
-            for f in files {
-                if let Err(e) = std::fs::remove_file(&f)
-                    && e.kind() != std::io::ErrorKind::NotFound
-                {
-                    log::warn!("downloads: cannot remove a partial file: {e}");
-                }
-            }
-        }
+    /// Forgets the job; the returned future resolves once its worker has exited.
+    fn kill(&mut self, id: DownloadId) -> Option<futures::future::BoxFuture<'static, ()>> {
+        let handle = self.jobs.remove(&id)?.handle?;
+        Some(self.backend.kill(handle))
     }
 
     /// Starts every queued row the scheduler admits and keeps the tick alive.
@@ -898,5 +890,17 @@ impl Downloads {
     /// True while the 250 ms tick runs (tests: it must stop when nothing runs).
     pub fn ticking(&self) -> bool {
         self.tick.is_some()
+    }
+}
+
+/// Deletes a cancelled job's partial files.
+// shortcut: sync delete of a few files on the gpui thread, move to Io if cleanup gets heavy.
+fn delete_files(files: Vec<String>) {
+    for f in files {
+        if let Err(e) = std::fs::remove_file(&f)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            log::warn!("downloads: cannot remove a partial file: {e}");
+        }
     }
 }
