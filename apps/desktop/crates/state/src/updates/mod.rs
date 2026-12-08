@@ -549,24 +549,51 @@ impl Updates {
             return;
         };
         let release = release.clone();
-        if !intact(&path, self.staged_sum.as_deref()) {
+        let sum = self.staged_sum.clone();
+        // the ~100 MB package is hashed again off the UI thread; Installing shows meanwhile
+        self.set(UpdateState::Installing(release.clone()), cx);
+        let (check, expected) = (path.clone(), sum.clone());
+        let hashed = self.io.spawn(async move {
+            tokio::task::spawn_blocking(move || intact(&check, expected.as_deref()))
+                .await
+                .unwrap_or(false)
+        });
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let ok = hashed.await.unwrap_or(false);
+            this.update(cx, |this, cx| {
+                this.task = None;
+                this.install_now(release, path, sum.unwrap_or_default(), ok, cx)
+            })
+            .ok();
+        }));
+    }
+
+    /// The second half of [`Updates::relaunch`], once the package was hashed again (`intact`).
+    fn install_now(
+        &mut self,
+        release: Release,
+        path: PathBuf,
+        sum: String,
+        intact: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if !intact {
             log::warn!("updates: the package changed since it was checked; not installing it");
             self.staged = None;
             return self.set(failed(UpdateError::Checksum, Some(release)), cx);
         }
-        let sum = self.staged_sum.clone().unwrap_or_default();
         if let Err(error) = (self.launch)(&path, true, &sum) {
             log::warn!("updates: cannot start the installer: {error:#}");
             return self.set(failed(UpdateError::Install, Some(release)), cx);
         }
         log::info!("updates: installing {} after relaunch", release.version);
-        self.set(UpdateState::Installing(release), cx);
         self.settings.update(cx, |s, _| s.save_now());
         let paused = self.downloads.update(cx, |d, cx| d.pause_for_update(cx));
-        self.task = Some(cx.spawn(async move |_, cx| {
+        cx.spawn(async move |_, cx| {
             paused.await;
             cx.update(|cx| cx.quit());
-        }));
+        })
+        .detach();
     }
 }
 
@@ -769,7 +796,8 @@ async fn listed_sum(
 /// Whether the package at `path` still has the checksum it was verified with. A package that
 /// is a folder (the `.app` copied off a macOS dmg) cannot be checked again and passes; a missing
 /// package fails.
-// shortcut: hashes on the calling thread (~0.3 s for the 100 MB setup), fine at relaunch and quit.
+/// Blocking (~0.3 s for the 100 MB setup): Relaunch runs it on the io runtime; the quit path calls
+/// it directly, as the windows are already gone and the update must be decided before exit.
 fn intact(path: &Path, sum: Option<&str>) -> bool {
     let Some(sum) = sum else { return false };
     if path.is_dir() {

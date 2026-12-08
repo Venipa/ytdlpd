@@ -148,7 +148,9 @@ fn manual_check_download_ready_relaunch(cx: &mut TestAppContext) {
     );
 
     r.updates.update(cx, |u, cx| u.relaunch(cx));
+    // hashed off the UI thread: Installing first, the launch once the hash is checked
     assert!(matches!(state(cx, &r), UpdateState::Installing(_)));
+    settle(cx, "launched", |_| !r.launched.lock().unwrap().is_empty());
     assert_eq!(*r.launched.lock().unwrap(), vec![(staged, true)]);
 }
 
@@ -204,13 +206,15 @@ fn a_package_changed_after_its_check_is_not_run(cx: &mut TestAppContext) {
     // something else writes the file between the check and the install
     std::fs::write(r.folder.path().join(&name), b"swapped").unwrap();
     r.updates.update(cx, |u, cx| u.relaunch(cx));
-    assert!(matches!(
-        state(cx, &r),
-        UpdateState::Failed {
-            error: UpdateError::Checksum,
-            ..
-        }
-    ));
+    settle(cx, "refused", |cx| {
+        matches!(
+            state(cx, &r),
+            UpdateState::Failed {
+                error: UpdateError::Checksum,
+                ..
+            }
+        )
+    });
     assert!(r.launched.lock().unwrap().is_empty());
 }
 
