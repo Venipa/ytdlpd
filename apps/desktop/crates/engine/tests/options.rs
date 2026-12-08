@@ -259,6 +259,35 @@ fn custom_arguments_are_checked_by_yt_dlp() {
 }
 
 #[test]
+fn custom_arguments_win_even_at_yt_dlp_defaults() {
+    use pyo3::prelude::*;
+    use pyo3::types::PyDict;
+    runtime::init(runtime::InitOptions {
+        home: None,
+        site_updates: None,
+        sink: runtime::log_sink,
+    })
+    .unwrap();
+    runtime::with_python(|py| {
+        let merged = |args: &[&str]| {
+            let opts = PyDict::new(py);
+            opts.set_item("retries", 3).unwrap();
+            engine::worker::merge_args(&opts, &pyo3::types::PyList::new(py, args).unwrap())
+                .unwrap();
+            opts.get_item("retries")
+                .unwrap()
+                .unwrap()
+                .extract::<i64>()
+                .unwrap()
+        };
+        // 10 is yt-dlp's default, and the settings said 3: the line wins
+        assert_eq!(merged(&["--retries", "10"]), 10);
+        // a line that does not name it leaves the setting alone
+        assert_eq!(merged(&["--sleep-interval", "2"]), 3);
+    });
+}
+
+#[test]
 fn outtmpl_preview_equals_real_filename() {
     runtime::init(runtime::InitOptions {
         home: None,

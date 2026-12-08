@@ -259,14 +259,19 @@ fn info_paths(info: &Value) -> Vec<String> {
 /// Merges CLI-style args into `opts`: only what differs from the defaults of `parse_options`, post-processors appended.
 const MERGE_ARGS: &CStr = c"
 def merge(opts, args):
+    import optparse
     import yt_dlp
+    from yt_dlp.options import create_parser
     try:
         base = yt_dlp.parse_options(['--ignore-config'])[3]
         new = yt_dlp.parse_options(['--ignore-config'] + list(args))[3]
+        # the options the line names; `--retries 10` equals the default but must still win
+        given = optparse.Values()
+        create_parser().parse_args(['--ignore-config'] + list(args), values=given)
     except SystemExit:
         raise ValueError('invalid extra arguments: ' + ' '.join(args))
     for k, v in new.items():
-        if k in base and base[k] == v:
+        if k in base and base[k] == v and not hasattr(given, k):
             continue
         if k == 'postprocessors':
             opts.setdefault(k, []).extend(p for p in v if p not in base.get(k, []))
@@ -274,13 +279,21 @@ def merge(opts, args):
             opts[k] = v
 ";
 
+/// Merges custom yt-dlp argument lines into `opts` (a dict of YoutubeDL params): what the lines
+/// set wins over the settings.
+pub fn merge_args(opts: &Bound<'_, PyAny>, args: &Bound<'_, PyAny>) -> PyResult<()> {
+    let py = opts.py();
+    PyModule::from_code(py, MERGE_ARGS, c"merge_args.py", c"merge_args")?
+        .getattr("merge")?
+        .call1((opts, args))?;
+    Ok(())
+}
+
 fn download(py: Python<'_>, url: &str, spec: &Value, sh: &Arc<Shared>) -> PyResult<Value> {
     let opts = json_to_py(py, spec)?;
     let extra = opts.call_method1("pop", (crate::spec::EXTRA_ARGS_KEY, py.None()))?;
     if !extra.is_none() {
-        PyModule::from_code(py, MERGE_ARGS, c"merge_args.py", c"merge_args")?
-            .getattr("merge")?
-            .call1((&opts, extra))?;
+        merge_args(&opts, &extra)?;
     }
     let hook = |kind| {
         Py::new(
