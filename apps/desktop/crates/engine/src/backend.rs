@@ -197,11 +197,12 @@ impl Backend for EngineBackend {
             let (tx, rx) = mpsc::unbounded();
             std::thread::spawn(move || {
                 let mut terminal = false;
-                for ev in events {
+                // nobody reads the events any more: stop forwarding but still reap below
+                'read: for ev in events {
                     terminal |= ev.is_terminal();
                     for e in map_event(ev) {
                         if tx.unbounded_send(e).is_err() {
-                            return;
+                            break 'read;
                         }
                     }
                 }
