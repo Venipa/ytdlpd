@@ -178,7 +178,7 @@ fn checksums_without_a_valid_signature_install_nothing(cx: &mut TestAppContext) 
         matches!(
             state(cx, &r),
             UpdateState::Failed {
-                error: UpdateError::Checksum,
+                error: UpdateError::Unverified,
                 ..
             }
         )
@@ -298,7 +298,7 @@ fn checksum_mismatch_fails_closed_and_try_again_downloads_again(cx: &mut TestApp
         matches!(
             state(cx, &r),
             UpdateState::Failed {
-                error: UpdateError::Checksum,
+                error: UpdateError::Unverified,
                 ..
             }
         )

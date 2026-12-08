@@ -94,8 +94,11 @@ pub enum UpdateError {
     Check,
     /// The download broke off after `at` bytes.
     Download { at: u64 },
-    /// The download did not match its checksum, or the release lists none; nothing was installed.
+    /// The download did not match its checksum; nothing was installed.
     Checksum,
+    /// The release has no usable signed checksum (none listed, no or a bad signature); nothing
+    /// was installed.
+    Unverified,
     /// The installer could not be started.
     Install,
 }
@@ -430,7 +433,7 @@ impl Updates {
         }
         let Some(sums) = release.sums.clone() else {
             // fail closed: no checksums, no install
-            return self.set(failed(UpdateError::Checksum, Some(release)), cx);
+            return self.set(failed(UpdateError::Unverified, Some(release)), cx);
         };
         log::info!("updates: downloading {} ({})", release.version, asset.name);
         self.set(
@@ -728,9 +731,13 @@ async fn listed_sum(
             .await?;
         Ok::<_, reqwest::Error>(bytes)
     };
+    // a missing file means an unverifiable release; anything else is the network
     let unread = |e: reqwest::Error| {
         log::warn!("updates: cannot read {SUMS} or its signature: {e}");
-        UpdateError::Download { at: 0 }
+        match e.status() {
+            Some(s) if s == reqwest::StatusCode::NOT_FOUND => UpdateError::Unverified,
+            _ => offline_or(&e, UpdateError::Check),
+        }
     };
     let listed = read(sums.to_string()).await.map_err(unread)?;
     let signature = read(format!("{sums}{SIGNATURE_SUFFIX}"))
@@ -738,12 +745,12 @@ async fn listed_sum(
         .map_err(unread)?;
     if !signed(&listed, &signature, key) {
         log::warn!("updates: {SUMS} is not signed by the ytdlpd release key");
-        return Err(UpdateError::Checksum);
+        return Err(UpdateError::Unverified);
     }
     let listed = String::from_utf8_lossy(&listed);
     expected_sum(&listed, name).ok_or_else(|| {
         log::warn!("updates: {SUMS} lists no checksum for {name}");
-        UpdateError::Checksum
+        UpdateError::Unverified
     })
 }
 

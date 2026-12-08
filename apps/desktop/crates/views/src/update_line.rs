@@ -44,6 +44,10 @@ pub(crate) fn scene(name: &str) -> Option<UpdateState> {
             error: UpdateError::Checksum,
             release: Some(release),
         },
+        "update-unverified" => UpdateState::Failed {
+            error: UpdateError::Unverified,
+            release: Some(release),
+        },
         "update-offline" => UpdateState::Failed {
             error: UpdateError::Offline,
             release: None,
@@ -110,6 +114,10 @@ pub(crate) fn words(
                 t!("update-err-checksum"),
                 Some(t!("update-err-checksum-detail")),
             ),
+            UpdateError::Unverified => (
+                t!("update-err-unverified"),
+                Some(t!("update-err-unverified-detail")),
+            ),
             UpdateError::Install => (
                 t!("update-err-install"),
                 Some(t!("update-err-install-detail")),
@@ -170,11 +178,22 @@ pub(crate) fn actions(
                     .into_any_element(),
             ]
         }
-        UpdateState::Failed { .. } => vec![
-            act("retry", t!("update-try-again"), Updates::retry)
-                .outline()
-                .into_any_element(),
-        ],
+        UpdateState::Failed { release, .. } => {
+            let page = release.as_ref().map(|r| r.page.clone());
+            let retry = act("retry", t!("update-try-again"), Updates::retry).outline();
+            let page = page.map(|page| {
+                Button::new(id("page"))
+                    .small()
+                    .ghost()
+                    .tint(cx.theme().primary)
+                    .label(t!("update-release-page"))
+                    .on_click(move |_, _, cx| cx.open_url(&page))
+                    .into_any_element()
+            });
+            std::iter::once(retry.into_any_element())
+                .chain(page)
+                .collect()
+        }
         _ => Vec::new(),
     }
 }

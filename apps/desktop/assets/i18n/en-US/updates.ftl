@@ -62,3 +62,6 @@ update-release-desc = Release notes and every download.
 update-self-managed = This copy does not update itself; Download opens the release page.
 update-sec-status = Status
 update-sec-options = Options
+update-err-unverified = Update not verified
+update-err-unverified-detail = This release could not be verified. Nothing was installed.
+update-release-page = Release page
