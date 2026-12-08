@@ -118,7 +118,8 @@ fn serve(conn: Stream, on_request: &dyn Fn(Request)) {
     }
 }
 
-/// `None`: no instance could be reached; `Some(answered)` otherwise.
+/// `None`: no instance could be reached or it failed the exchange; `Some(true)`: it took the
+/// request; `Some(false)`: it is there but did not answer in time.
 fn hand_over(name: Name<'_>, request: &Request) -> Option<bool> {
     let conn = match Stream::connect(name) {
         Ok(c) => c,
@@ -139,7 +140,13 @@ fn hand_over(name: Name<'_>, request: &Request) -> Option<bool> {
             );
         done.send(ok).ok();
     });
-    Some(answered.recv_timeout(ANSWER).unwrap_or(false))
+    match answered.recv_timeout(ANSWER) {
+        Ok(true) => Some(true),
+        // it answered badly or hung up: not a live instance, the caller may take the socket over
+        Ok(false) => None,
+        // no answer in time: alive but slow
+        Err(_) => Some(false),
+    }
 }
 
 /// The socket as a file in a folder only this user can enter.
@@ -349,6 +356,19 @@ mod tests {
         assert_eq!(claim(&sock, &req, |_| {}), Instance::Running);
         assert!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
         assert_eq!(rx.recv_timeout(Duration::from_secs(1)).unwrap(), req);
+    }
+
+    #[test]
+    fn an_instance_that_hangs_up_is_not_running() {
+        let sock = format!("ytdlpd-test-dead-{}.sock", std::process::id());
+        let listener = options(name(&sock).unwrap()).create_sync().unwrap();
+        // accepts and closes without a reply
+        thread::spawn(move || {
+            for conn in listener.incoming().flatten() {
+                drop(conn);
+            }
+        });
+        assert_ne!(claim(&sock, &Request::Show, |_| {}), Instance::Running);
     }
 
     #[test]
