@@ -221,6 +221,18 @@ fn saved_path() -> Vec<PathBuf> {
 }
 
 fn well_known_dirs(tool: Tool) -> Vec<PathBuf> {
+    let mut v = package_dirs();
+    if tool == Tool::Deno
+        && let Some(h) = dirs::home_dir()
+    {
+        v.push(h.join(".deno").join("bin"));
+    }
+    v
+}
+
+/// Where package managers put programs, which an app started from Finder or Explorer may not have
+/// on its PATH (Homebrew; winget, scoop).
+fn package_dirs() -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = Vec::new();
     if cfg!(target_os = "macos") {
         v.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
@@ -235,11 +247,6 @@ fn well_known_dirs(tool: Tool) -> Vec<PathBuf> {
         if let Some(h) = dirs::home_dir() {
             v.push(h.join("scoop").join("shims"));
         }
-    }
-    if tool == Tool::Deno
-        && let Some(h) = dirs::home_dir()
-    {
-        v.push(h.join(".deno").join("bin"));
     }
     v
 }
@@ -382,7 +389,20 @@ pub async fn js_runtime(dirs: &Dirs, deno_settings_path: Option<&Path>) -> Optio
         });
     }
     for (name, min) in [("bun", &[1, 2, 11][..]), ("node", &[22][..])] {
-        for path in on_path(&exe(name)) {
+        // bun's own installer puts it in ~/.bun/bin
+        let own = (name == "bun")
+            .then(dirs::home_dir)
+            .flatten()
+            .map(|h| h.join(".bun").join("bin"));
+        let more = package_dirs()
+            .into_iter()
+            .chain(own)
+            .map(|d| d.join(exe(name)));
+        let mut paths = on_path(&exe(name));
+        paths.extend(more.filter(|p| p.is_file()));
+        let mut seen = std::collections::HashSet::new();
+        paths.retain(|p| seen.insert(p.clone()));
+        for path in paths {
             if let Some(v) = run_probe(&path, &["--version"])
                 .await
                 .and_then(|o| parse_version(name, &o))
@@ -507,7 +527,8 @@ async fn install(
     let plan = matrix::plan(tool, ctx.target, ctx.mirror.as_deref());
     let (tools_dir, dl_dir) = (dirs.tools(), dirs.dl());
     std::fs::create_dir_all(&tools_dir).context("cannot create tools dir")?;
-    // shortcut: assumes one installer at a time; stale temp from a killed run is swept here
+    // shortcut: one installer at a time (the app's caller holds a lock); stale temp from a killed
+    // run is swept here
     sweep_tmp(&tools_dir);
     sweep_tmp(&dl_dir);
     let (url, sha) = resolve(ctx, &plan).await?;
