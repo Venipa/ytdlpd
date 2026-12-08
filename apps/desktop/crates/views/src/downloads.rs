@@ -1073,14 +1073,11 @@ impl Downloads {
             }
             DownloadsEvent::Failed(id, error) => {
                 let title = name(self, *id, cx);
+                let reason = error_text_in(error.code, cx).to_string();
                 toast(
                     cx,
                     Kind::Error,
-                    t!(
-                        "dl-toast-failed",
-                        title = title.as_str(),
-                        reason = error_text(error.code).to_string()
-                    ),
+                    t!("dl-toast-failed", title = title.as_str(), reason = reason),
                     None,
                 );
             }
@@ -1650,6 +1647,23 @@ pub fn error_text(code: ErrorCode) -> SharedString {
     text
 }
 
+/// [`error_text`], except a missing JavaScript runtime while `js_auto` is off: installed runtimes
+/// are ignored then, so installing one does not help.
+pub fn error_text_in(code: ErrorCode, cx: &App) -> SharedString {
+    match code == ErrorCode::JsRuntimeMissing && !AppState::global(cx).js_auto(cx) {
+        true => i18n::lookup("err-js-runtime-missing-off", None),
+        false => error_text(code),
+    }
+}
+
+/// [`error_text_in`] for a code read from a stored row.
+pub fn error_text_of_in(code: &str, cx: &App) -> SharedString {
+    match ErrorCode::from_str(code) {
+        Ok(code) => error_text_in(code, cx),
+        Err(_) => i18n::lookup("dl-err-unknown", None),
+    }
+}
+
 /// The same for a code read from a stored row.
 pub fn error_text_of(code: &str) -> SharedString {
     match ErrorCode::from_str(code) {
@@ -1808,6 +1822,13 @@ impl Render for Downloads {
             false => self.card_view(!cols.format, cx),
         };
         let banner = self.tools_banner(cx);
+        let file_error = self
+            .app
+            .settings
+            .read(cx)
+            .error()
+            .is_some()
+            .then(|| crate::screens::settings::file_error_notice(&self.app.paths.data));
         let menu = self.row_menu(cx);
         let confirm = self.confirm_view(cx);
         let status = match self.ticks.is_empty() {
@@ -1862,6 +1883,7 @@ impl Render for Downloads {
                     )
                     .children(clip)
                     .children(card)
+                    .children(file_error)
                     .children(banner)
                     .child(self.chips(cx)),
             )

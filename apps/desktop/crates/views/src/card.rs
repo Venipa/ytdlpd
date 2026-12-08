@@ -16,7 +16,7 @@ use ui::{
     Skeleton, Spinner, Text, Thumbnail, ease_out_cubic, tabular,
 };
 
-use crate::downloads::{Card, Downloads, error_text};
+use crate::downloads::{Card, Downloads, error_text_in};
 use crate::format;
 use crate::toasts::{Kind, toast};
 
@@ -323,7 +323,7 @@ impl Downloads {
                 shell()
                     .child(self.problem(
                         t!("dl-probe-failed"),
-                        error_text(error.code),
+                        error_text_in(error.code, cx),
                         Some(error.message.into()),
                         actions,
                         cx,
@@ -479,7 +479,7 @@ impl Downloads {
         let text = match self.app.probes.read(cx).get(url) {
             None => SharedString::default(),
             Some(ProbeState::Loading) => t!("dl-probing"),
-            Some(ProbeState::Failed(e)) => error_text(e.code),
+            Some(ProbeState::Failed(e)) => error_text_in(e.code, cx),
             Some(ProbeState::Ready(_)) if self.have(url, cx) => t!("dl-already"),
             Some(ProbeState::Ready(p)) if p.is_playlist() => t!("dl-batch-playlist"),
             Some(ProbeState::Ready(p)) => p.title.clone().unwrap_or_default().into(),

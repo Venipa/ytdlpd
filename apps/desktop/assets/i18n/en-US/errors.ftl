@@ -11,6 +11,7 @@ err-rate-limited-wait = Too many requests. Trying again in { $seconds } seconds.
 err-network = No connection. Try again.
 err-ssl = Couldn't make a secure connection. Check your date and time, proxy or antivirus.
 err-ffmpeg = ffmpeg is missing. Download it in Settings, then try again.
+err-js-runtime-missing-off = YouTube's JavaScript check failed. Turn on "Use an installed JavaScript runtime" in Settings > Tools, or update yt-dlp, then try again.
 err-js-runtime-missing = YouTube's JavaScript check failed. Install bun, node or deno, then try again.
 err-disk-full = The disk is full.
 err-permission = Can't write to this folder. Pick another one in Settings.

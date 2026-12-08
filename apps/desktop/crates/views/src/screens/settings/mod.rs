@@ -29,7 +29,7 @@ use i18n::t;
 use router::{Destination, Navigation, NavigationEvent, SettingsPage};
 use state::{AppSettings, AppState, Hooks, Tools, ToolsEvent};
 use ui::{
-    ActiveTheme as _, Chip, Input, Look, MONO, Notice, Popovers, Scrollbar, Scroller,
+    ActiveTheme as _, Button, Chip, Input, Look, MONO, Notice, Popovers, Scrollbar, Scroller,
     ScrubberState, Stepper, SwitchRow, Text,
 };
 
@@ -581,6 +581,31 @@ impl SettingsView {
     }
 }
 
+/// The notice for a settings.json that did not load, with a button to its folder.
+pub(crate) fn file_error_notice(data: &std::path::Path) -> AnyElement {
+    let dir = data.to_path_buf();
+    div()
+        .flex()
+        .flex_col()
+        .items_start()
+        .gap_2()
+        .child(
+            Notice::new(t!("set-file-error-title"), t!("set-file-error"))
+                .failed()
+                .spoken("settings-file-error"),
+        )
+        .child(
+            Button::new("open-data-error")
+                .outline()
+                .label(t!("set-about-open-data"))
+                .on_click(move |_, _, cx| {
+                    std::fs::create_dir_all(&dir).ok();
+                    cx.open_with_system(&dir)
+                }),
+        )
+        .into_any_element()
+}
+
 /// Tells the outcome of a check or a re-download.
 fn tool_toast(event: &ToolsEvent, cx: &mut App) {
     let (kind, message) = match event {
@@ -630,6 +655,10 @@ fn tool_toast(event: &ToolsEvent, cx: &mut App) {
                     ),
                 ),
             }
+        }
+        ToolsEvent::ReinstallFailed { kind, .. } => {
+            let name = i18n::lookup(tool_key(*kind), None);
+            (Kind::Error, t!("set-tool-redo-failed", name = &name))
         }
         ToolsEvent::Reinstalled(kind) => {
             let name = i18n::lookup(tool_key(*kind), None);
@@ -726,11 +755,7 @@ impl Render for SettingsView {
             SettingsPage::Updates => self.page_updates(&s, cx),
             SettingsPage::About => self.page_about(cx),
         };
-        let notice = broken.then(|| {
-            Notice::new(t!("set-file-error-title"), t!("set-file-error"))
-                .failed()
-                .into_any_element()
-        });
+        let notice = broken.then(|| file_error_notice(&self.state.paths.data));
         div().size_full().child(
             Scroller::new("settings-scroll", &self.bar).child(layout::page(
                 i18n::lookup(page.key(), None),

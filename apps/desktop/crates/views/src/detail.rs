@@ -14,7 +14,7 @@ use ui::{
     Tipped as _, ease_out_cubic, tabular,
 };
 
-use crate::downloads::{Downloads, error_text_of};
+use crate::downloads::{Downloads, error_text_of_in};
 use crate::format;
 
 /// How long the panel takes to open.
@@ -397,7 +397,7 @@ impl Downloads {
                                 .flex_none()
                                 .text_color(theme.danger),
                         )
-                        .child(error_text_of(code)),
+                        .child(error_text_of_in(code, cx)),
                 )
                 .children(s.error_message.clone().map(|m| {
                     div()
