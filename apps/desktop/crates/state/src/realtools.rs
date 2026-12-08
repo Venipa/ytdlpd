@@ -81,15 +81,23 @@ fn verify_site(site: &std::path::Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Transient network trouble retries; a checksum problem fails closed and never retries.
+/// Only a failed HTTP call is a network error and retries; a bad archive, a checksum mismatch or a
+/// binary that does not run fails at once with its own message.
 fn classify(error: &anyhow::Error) -> EngineError {
-    let text = format!("{error:#}");
-    let code = if text.to_lowercase().contains("checksum") {
-        ErrorCode::Unknown
-    } else {
+    let network = error
+        .chain()
+        .any(|e| e.downcast_ref::<reqwest::Error>().is_some());
+    let code = if network {
         ErrorCode::Network
+    } else {
+        ErrorCode::Unknown
     };
-    EngineError::new(code, text)
+    EngineError::new(code, format!("{error:#}"))
+}
+
+/// The version an updated site folder (`python-site/<version>`) carries in its name.
+fn site_version(active: Option<&std::path::Path>) -> Option<String> {
+    Some(active?.file_name()?.to_string_lossy().into_owned())
 }
 
 impl RealTools {
@@ -210,12 +218,16 @@ impl ToolsApi for RealTools {
                     format!("{kind} has no update channel"),
                 ));
             }
-            let update = ::tools::check_ytdlp_update(&dirs, None)
-                .await
-                .map_err(|e| classify(&e))?
-                .ok_or_else(|| EngineError::new(ErrorCode::Unknown, "no update found"))?;
-            let version = update.ytdlp.version.clone();
             let active = active.map(PathBuf::from);
+            // the running one is already the latest: install nothing over it
+            let update =
+                ::tools::check_ytdlp_update(&dirs, site_version(active.as_deref()).as_deref())
+                    .await
+                    .map_err(|e| classify(&e))?
+                    .ok_or_else(|| {
+                        EngineError::new(ErrorCode::Unknown, "yt-dlp is already up to date")
+                    })?;
+            let version = update.ytdlp.version.clone();
             let installed =
                 ::tools::install_ytdlp_pair(&dirs, &update, active.as_deref(), verify_site)
                     .await
@@ -312,5 +324,25 @@ impl RealTools {
             tx.unbounded_send(event).ok();
         });
         rx.boxed()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn non_http_failures_do_not_retry() {
+        let bad = anyhow::anyhow!("checksum mismatch for x").context("cannot install");
+        assert_eq!(classify(&bad).code, ErrorCode::Unknown);
+        let archive = anyhow::anyhow!("unsafe path in archive: ..");
+        assert_eq!(classify(&archive).code, ErrorCode::Unknown);
+    }
+
+    #[test]
+    fn site_version_is_the_folder_name() {
+        let p = std::path::Path::new("data/python-site/2025.1.2");
+        assert_eq!(site_version(Some(p)).as_deref(), Some("2025.1.2"));
+        assert_eq!(site_version(None), None);
     }
 }
