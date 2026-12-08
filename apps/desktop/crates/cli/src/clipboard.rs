@@ -14,11 +14,20 @@ pub trait ClipboardRead {
 pub fn candidates(text: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for tok in text.split_whitespace() {
-        let tok = tok.trim_matches(|c: char| matches!(c, '<' | '>' | '"' | '\'' | ',' | ';'));
-        let mut tok = tok.trim_start_matches('(');
-        // a `)` belongs to the link when it closes a `(` inside it (wikipedia `Rust_(language)`)
-        while tok.ends_with(')') && tok.matches(')').count() > tok.matches('(').count() {
-            tok = &tok[..tok.len() - 1];
+        let mut tok = tok;
+        loop {
+            let before = tok;
+            tok = tok.trim_matches(|c: char| {
+                matches!(c, '<' | '>' | '"' | '\'' | ',' | ';' | '.' | '!' | '?')
+            });
+            tok = tok.trim_start_matches('(');
+            // a `)` belongs to the link when it closes a `(` inside it (wikipedia `Rust_(language)`)
+            if tok.ends_with(')') && tok.matches(')').count() > tok.matches('(').count() {
+                tok = &tok[..tok.len() - 1];
+            }
+            if tok == before {
+                break;
+            }
         }
         if let Some(u) = http_url(tok).filter(|u| !out.contains(u)) {
             out.push(u);
@@ -71,6 +80,15 @@ mod tests {
             ),
             ["https://en.wikipedia.org/wiki/Rust_(language)"]
         );
+        for wrapped in [
+            "(<https://x.y/a>)",
+            "(\"https://x.y/a\")",
+            "(see https://x.y/a).",
+            "https://x.y/a!",
+        ] {
+            assert_eq!(candidates(wrapped), ["https://x.y/a"], "{wrapped}");
+        }
+        assert_eq!(candidates("(https://x.y/a_(b))"), ["https://x.y/a_(b)"]);
         assert!(candidates("").is_empty() && candidates("hello world").is_empty());
         let many: String = (0..50).map(|i| format!("https://a.b/{i} ")).collect();
         assert_eq!(candidates(&many).len(), LIMIT);
