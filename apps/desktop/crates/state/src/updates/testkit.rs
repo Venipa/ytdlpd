@@ -6,7 +6,20 @@ use std::io::{BufRead as _, BufReader, Write as _};
 use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 
+use base64::Engine as _;
+use ring::signature::{Ed25519KeyPair, KeyPair as _};
 use sha2::{Digest as _, Sha256};
+
+/// The fixture's signing key (a fixed seed: tests only, never a release key).
+fn signer() -> Ed25519KeyPair {
+    Ed25519KeyPair::from_seed_unchecked(&[7u8; 32]).expect("a 32-byte seed")
+}
+
+/// The base64 public key the fixture signs checksums with (`Updates::set_key`, or
+/// `YTDLPD_UPDATES_KEY` for the app).
+pub fn test_key() -> String {
+    base64::engine::general_purpose::STANDARD.encode(signer().public_key().as_ref())
+}
 
 /// Served bodies by path, each with the length the response claims.
 type Files = Arc<Mutex<HashMap<String, (Vec<u8>, usize)>>>;
@@ -114,7 +127,12 @@ impl Fixture {
             }));
         }
         let sums_path = format!("/download/{tag}/{}", super::SUMS);
-        self.put(&sums_path, sums.map(str::to_string).unwrap_or(listed));
+        let listed = sums.map(str::to_string).unwrap_or(listed);
+        self.put(
+            &format!("{sums_path}{}", super::SIGNATURE_SUFFIX),
+            signer().sign(listed.as_bytes()).as_ref().to_vec(),
+        );
+        self.put(&sums_path, listed);
         entries.push(serde_json::json!({
             "name": super::SUMS, "size": 0, "browser_download_url": format!("{}{sums_path}", self.base),
         }));

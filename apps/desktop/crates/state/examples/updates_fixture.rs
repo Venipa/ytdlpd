@@ -1,7 +1,8 @@
 //! Serves a fake newer release for the updater on 127.0.0.1 (no GitHub):
 //!   cargo run -p state --example updates_fixture -- <port> <version> <package file> [--prerelease]
-//! then start the app with `YTDLPD_UPDATES_API=http://127.0.0.1:<port>`.
-use state::updates::{asset_name, testkit::Fixture};
+//! then start the app with `YTDLPD_UPDATES_API=http://127.0.0.1:<port>` and the
+//! `YTDLPD_UPDATES_KEY` it prints (the fixture signs with a test key).
+use state::updates::{asset_name, testkit::Fixture, testkit::test_key};
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -16,6 +17,7 @@ fn main() {
     let prerelease = args.iter().any(|a| a == "--prerelease");
     fixture.release(&format!("v{version}"), prerelease, &[(&name, &bytes)], None);
     println!("serving {name} ({} bytes) at {}", bytes.len(), fixture.base);
+    println!("YTDLPD_UPDATES_KEY={}", test_key());
     loop {
         std::thread::park();
     }

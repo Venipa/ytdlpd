@@ -82,6 +82,7 @@ fn rig_after(
     let s = settings.clone();
     let updates = cx.new(|cx| {
         let mut u = Updates::new(s, downloads, store, io, f, api, false, cx);
+        u.set_key(&state::updates::testkit::test_key());
         u.set_launcher(Arc::new(move |path, relaunch| {
             l.lock().unwrap().push((path.to_path_buf(), relaunch));
             Ok(())
@@ -149,6 +150,40 @@ fn manual_check_download_ready_relaunch(cx: &mut TestAppContext) {
     r.updates.update(cx, |u, cx| u.relaunch(cx));
     assert!(matches!(state(cx, &r), UpdateState::Installing(_)));
     assert_eq!(*r.launched.lock().unwrap(), vec![(staged, true)]);
+}
+
+#[gpui::test]
+fn checksums_without_a_valid_signature_install_nothing(cx: &mut TestAppContext) {
+    let fixture = Fixture::start().unwrap();
+    let version = newer();
+    let name = package(&version);
+    let tag = format!("v{version}");
+    fixture.release(&tag, false, &[(&name, b"pkg")], None);
+    // someone who can replace release assets but has not got the signing key
+    fixture.put(
+        &format!(
+            "/download/{tag}/{}{}",
+            state::updates::SUMS,
+            state::updates::SIGNATURE_SUFFIX
+        ),
+        vec![0u8; 64],
+    );
+    let r = rig(cx, &fixture.base, UpdateMode::Manual, UpdateChannel::Stable);
+    r.updates.update(cx, |u, cx| u.check(cx));
+    settle(cx, "available", |cx| {
+        matches!(state(cx, &r), UpdateState::Available(_))
+    });
+    r.updates.update(cx, |u, cx| u.download(cx));
+    settle(cx, "refused", |cx| {
+        matches!(
+            state(cx, &r),
+            UpdateState::Failed {
+                error: UpdateError::Checksum,
+                ..
+            }
+        )
+    });
+    assert!(!r.folder.path().join(&name).exists());
 }
 
 #[gpui::test]

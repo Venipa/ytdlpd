@@ -130,6 +130,24 @@ jobs:
           path: assets
           merge-multiple: true
       - run: cd assets && sha256sum * > SHA256SUMS.txt
+      # SHA256SUMS.txt.sig is the raw 64-byte ed25519 signature of SHA256SUMS.txt; the app installs
+      # nothing whose checksums it cannot verify. The secret is the base64 of the 32-byte seed,
+      # wrapped here in the fixed PKCS#8 header openssl reads.
+      - name: sign the checksums
+        env:
+          YTDLPD_UPDATE_SIGNING_KEY: ${{ secrets.YTDLPD_UPDATE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$YTDLPD_UPDATE_SIGNING_KEY" ]; then
+            echo "::error::YTDLPD_UPDATE_SIGNING_KEY is not set"; exit 1
+          fi
+          key="$RUNNER_TEMP/update-key.der"
+          { printf '\x30\x2e\x02\x01\x00\x30\x05\x06\x03\x2b\x65\x70\x04\x22\x04\x20'
+            base64 -d <<< "$YTDLPD_UPDATE_SIGNING_KEY"; } > "$key"
+          openssl pkeyutl -sign -rawin -keyform DER -inkey "$key" \
+            -in assets/SHA256SUMS.txt -out assets/SHA256SUMS.txt.sig
+          rm -f "$key"
+          test "$(wc -c < assets/SHA256SUMS.txt.sig)" -eq 64
       - env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" assets/* --repo "$GITHUB_REPOSITORY" --draft --generate-notes

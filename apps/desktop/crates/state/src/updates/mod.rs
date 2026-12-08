@@ -22,13 +22,18 @@ use sha2::{Digest as _, Sha256};
 use crate::settings::SettingsChanged;
 use crate::{AppSettings, Downloads, Io, Store};
 use install::Install;
-pub use release::{Asset, Published, SUMS, Version, asset_name, expected_sum, pick};
+pub use release::{
+    Asset, PUBLIC_KEY, Published, SIGNATURE_SUFFIX, SUMS, Version, asset_name, expected_sum, pick,
+    signed,
+};
 
 /// The GitHub `owner/repo` releases come from.
 pub const REPO: &str = "Venipa/ytdlp-gui";
 /// Overrides the API base (default `https://api.github.com`) for the fixture server; a dev build
 /// with it set also walks the real install path.
 pub const API_ENV: &str = "YTDLPD_UPDATES_API";
+/// The public key a `YTDLPD_UPDATES_API` fixture signs with; read only while that is set.
+pub const KEY_ENV: &str = "YTDLPD_UPDATES_KEY";
 const API: &str = "https://api.github.com";
 /// How often a running app asks again.
 const POLL: Duration = Duration::from_secs(6 * 60 * 60);
@@ -41,6 +46,16 @@ const AGENT: &str = concat!("ytdlpd/", env!("CARGO_PKG_VERSION"));
 /// The running version.
 pub fn current_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
+}
+
+/// The key release checksums must be signed with: [`PUBLIC_KEY`], or `YTDLPD_UPDATES_KEY` while
+/// `YTDLPD_UPDATES_API` points at a fixture.
+fn update_key() -> String {
+    let dev = std::env::var(API_ENV).is_ok_and(|v| !v.is_empty());
+    std::env::var(KEY_ENV)
+        .ok()
+        .filter(|k| dev && !k.is_empty())
+        .unwrap_or_else(|| PUBLIC_KEY.to_string())
 }
 
 /// The API base: `YTDLPD_UPDATES_API` or GitHub.
@@ -124,6 +139,8 @@ pub struct Updates {
     staged: Option<PathBuf>,
     /// SHA-256 of the staged package as the release lists it; checked again right before it runs.
     staged_sum: Option<String>,
+    /// The key release checksums must be signed with.
+    key: String,
     install_on_quit: bool,
     last_checked: Option<i64>,
     updated: bool,
@@ -231,6 +248,7 @@ impl Updates {
             folder,
             staged: None,
             staged_sum: None,
+            key: update_key(),
             install_on_quit: false,
             last_checked: None,
             updated: false,
@@ -248,6 +266,12 @@ impl Updates {
     pub fn set_launcher(&mut self, launch: LaunchFn) {
         self.launch = launch;
         self.updates_itself = true;
+    }
+
+    /// Tests: the key the fixture signs checksums with.
+    #[doc(hidden)]
+    pub fn set_key(&mut self, key: &str) {
+        self.key = key.to_string();
     }
 
     /// Demo scenes and screenshots: show a state without network.
@@ -312,7 +336,7 @@ impl Updates {
             self.wishes.0,
             format!("{}/repos/{REPO}/releases?per_page=30", self.api),
         );
-        let folder = self.folder.clone();
+        let (folder, key) = (self.folder.clone(), self.key.clone());
         self.set(UpdateState::Checking, cx);
         let work = self.io.spawn(async move {
             let found = find(&http, &url, channel).await;
@@ -329,7 +353,7 @@ impl Updates {
             };
             let mut staged = None;
             if let Some((path, name, sums)) = earlier
-                && let Ok(sum) = listed_sum(&http, &sums, &name).await
+                && let Ok(sum) = listed_sum(&http, &sums, &key, &name).await
             {
                 match intact(&path, Some(&sum)) {
                     true => staged = prepared(path).await.ok().map(|p| (p, sum)),
@@ -418,9 +442,9 @@ impl Updates {
             cx,
         );
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<(u64, Option<u64>)>();
-        let folder = self.folder.clone();
+        let (folder, key) = (self.folder.clone(), self.key.clone());
         let work = self.io.spawn(async move {
-            let (path, sum) = fetch(&http, &asset, &sums, &folder, &tx).await?;
+            let (path, sum) = fetch(&http, &asset, &sums, &key, &folder, &tx).await?;
             drop(tx);
             Ok((prepared(path).await?, sum))
         });
@@ -627,6 +651,7 @@ async fn fetch(
     http: &reqwest::Client,
     asset: &Asset,
     sums: &str,
+    key: &str,
     folder: &Path,
     progress: &futures::channel::mpsc::UnboundedSender<(u64, Option<u64>)>,
 ) -> Result<(PathBuf, String), UpdateError> {
@@ -636,7 +661,7 @@ async fn fetch(
             UpdateError::Download { at }
         }
     };
-    let expected = listed_sum(http, sums, &asset.name).await?;
+    let expected = listed_sum(http, sums, key, &asset.name).await?;
     let mut response = http
         .get(&asset.browser_download_url)
         .send()
@@ -685,21 +710,37 @@ async fn fetch(
     Ok((path, expected))
 }
 
-/// The checksum `SHA256SUMS.txt` at `sums` lists for `name`.
-async fn listed_sum(http: &reqwest::Client, sums: &str, name: &str) -> Result<String, UpdateError> {
+/// The checksum `SHA256SUMS.txt` at `sums` lists for `name`, once its signature (served at
+/// `sums` + `.sig`) checks out under `key`. Fails closed: no signature, no checksum.
+async fn listed_sum(
+    http: &reqwest::Client,
+    sums: &str,
+    key: &str,
+    name: &str,
+) -> Result<String, UpdateError> {
+    let read = |url: String| async move {
+        let bytes = http
+            .get(&url)
+            .send()
+            .await
+            .and_then(|r| r.error_for_status())?
+            .bytes()
+            .await?;
+        Ok::<_, reqwest::Error>(bytes)
+    };
     let unread = |e: reqwest::Error| {
-        log::warn!("updates: cannot read {SUMS}: {e}");
+        log::warn!("updates: cannot read {SUMS} or its signature: {e}");
         UpdateError::Download { at: 0 }
     };
-    let listed = http
-        .get(sums)
-        .send()
-        .await
-        .and_then(|r| r.error_for_status())
-        .map_err(unread)?
-        .text()
+    let listed = read(sums.to_string()).await.map_err(unread)?;
+    let signature = read(format!("{sums}{SIGNATURE_SUFFIX}"))
         .await
         .map_err(unread)?;
+    if !signed(&listed, &signature, key) {
+        log::warn!("updates: {SUMS} is not signed by the ytdlpd release key");
+        return Err(UpdateError::Checksum);
+    }
+    let listed = String::from_utf8_lossy(&listed);
     expected_sum(&listed, name).ok_or_else(|| {
         log::warn!("updates: {SUMS} lists no checksum for {name}");
         UpdateError::Checksum

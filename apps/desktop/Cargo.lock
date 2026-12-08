@@ -6187,6 +6187,7 @@ name = "state"
 version = "1.0.21"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "bridge",
  "domain",
  "futures",
@@ -6195,6 +6196,7 @@ dependencies = [
  "log",
  "notify",
  "reqwest",
+ "ring",
  "rustls",
  "serde",
  "serde_json",

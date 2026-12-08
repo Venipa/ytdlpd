@@ -120,6 +120,25 @@ pub fn asset_name(version: &str, os: &str, arch: &str) -> Option<String> {
 /// The file the release workflow writes with `sha256sum *`.
 pub const SUMS: &str = "SHA256SUMS.txt";
 
+/// The raw 64-byte ed25519 signature of [`SUMS`], served beside it with this suffix.
+pub const SIGNATURE_SUFFIX: &str = ".sig";
+
+/// The base64 of the ed25519 public key releases are signed with (CI secret
+/// `YTDLPD_UPDATE_SIGNING_KEY` holds the seed).
+pub const PUBLIC_KEY: &str = "JHntWyarL7lejvj1ob/6xsuzpawNBaz2L3QaRPrLbVw=";
+
+/// Whether `signature` (raw 64 bytes) signs `sums` under `key` (base64 of a 32-byte ed25519 key).
+pub fn signed(sums: &[u8], signature: &[u8], key: &str) -> bool {
+    use base64::Engine as _;
+    let Ok(key) = base64::engine::general_purpose::STANDARD.decode(key.trim()) else {
+        return false;
+    };
+    key.len() == 32
+        && ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key)
+            .verify(sums, signature)
+            .is_ok()
+}
+
 /// The lower-case sha256 `sums` (sha256sum output) lists for `name`. Fails closed: a missing
 /// line or a malformed hash is `None`, which never installs.
 pub fn expected_sum(sums: &str, name: &str) -> Option<String> {
@@ -134,6 +153,25 @@ pub fn expected_sum(sums: &str, name: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_checksums_signed_by_the_release_key_pass() {
+        use base64::Engine as _;
+        // signed in CI's way (openssl pkeyutl -sign -rawin) with the real release key
+        let sums = b"abc  ytdlpd-1.0.22-windows-x64-setup.exe\n";
+        let sig = base64::engine::general_purpose::STANDARD
+            .decode("+bpYhGQZjeXc1PRqrb/6nPOrMabYGtA94mnMWT9u8+wOvup5FJmPAVPoChwxkfh97KaIC1x+xqXNwvisx5UOAQ==")
+            .unwrap();
+        assert!(signed(sums, &sig, PUBLIC_KEY));
+        assert!(!signed(
+            b"abd  ytdlpd-1.0.22-windows-x64-setup.exe\n",
+            &sig,
+            PUBLIC_KEY
+        ));
+        assert!(!signed(sums, &sig[..63], PUBLIC_KEY));
+        assert!(!signed(sums, &sig, &crate::updates::testkit::test_key()));
+        assert!(!signed(sums, &sig, "not base64"));
+    }
+
     use super::*;
 
     fn v(text: &str) -> Version {
