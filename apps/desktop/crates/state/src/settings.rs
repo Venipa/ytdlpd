@@ -29,9 +29,14 @@ pub struct AppSettings {
 impl EventEmitter<SettingsChanged> for AppSettings {}
 
 /// Copies a settings.json that did not load to `settings.json.bad`, so an edit saved over it
-/// later does not lose what the user wrote.
+/// later does not lose what the user wrote. An empty file or an existing `.bad` is left alone, so
+/// the first broken copy (the one with content) is never replaced by a later one.
 fn keep_bad(path: &std::path::Path) {
     let bad = path.with_extension("json.bad");
+    let empty = std::fs::metadata(path).is_ok_and(|m| m.len() == 0);
+    if empty || bad.exists() {
+        return;
+    }
     match std::fs::copy(path, &bad) {
         Ok(_) => log::warn!(
             "settings: kept the file that did not load as {}",

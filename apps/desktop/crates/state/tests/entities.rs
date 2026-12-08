@@ -147,6 +147,40 @@ fn tools_ensure_retries_a_connection_reset(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn failed_reinstall_keeps_the_tool_ready_and_says_so(cx: &mut TestAppContext) {
+    let api = Arc::new(FakeTools::new(None, false));
+    api.fail_first(10);
+    let tools = cx.new(|_| Tools::new(api).with_retry_delay(Duration::from_millis(10)));
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let sink = events.clone();
+    cx.update(|cx| {
+        cx.subscribe(&tools, move |_, e: &state::ToolsEvent, _| {
+            sink.lock().unwrap().push(e.clone())
+        })
+        .detach()
+    });
+    tools.update(cx, |t, cx| t.refresh(cx));
+    settle(cx, "detected", |cx| {
+        tools.read_with(cx, |t, _| t.detected())
+    });
+    tools.update(cx, |t, cx| t.reinstall(ToolKind::Ffmpeg, cx));
+    settle(cx, "event", |_| !events.lock().unwrap().is_empty());
+    let (state, version) = tools.read_with(cx, |t, _| {
+        let s = t.get(ToolKind::Ffmpeg).unwrap();
+        (s.state.clone(), s.version.clone())
+    });
+    assert_eq!(state, ToolState::Ready);
+    assert_eq!(version.as_deref(), Some("1.0"));
+    assert!(matches!(
+        events.lock().unwrap()[0],
+        state::ToolsEvent::ReinstallFailed {
+            kind: ToolKind::Ffmpeg,
+            ..
+        }
+    ));
+}
+
+#[gpui::test]
 fn tools_ensure_gives_up_after_three_tries(cx: &mut TestAppContext) {
     let api = Arc::new(FakeTools::new(None, true));
     api.fail_first(10);
@@ -216,6 +250,13 @@ fn settings_round_trip_invalid_json_and_reload(cx: &mut TestAppContext) {
     );
     settings.update(cx, |s, _| s.save_now());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ not json");
+    // a second broken load does not replace the first copy
+    std::fs::write(&path, "{ second").unwrap();
+    settings.update(cx, |s, cx| s.reload(cx));
+    assert_eq!(
+        std::fs::read_to_string(path.with_extension("json.bad")).unwrap(),
+        "{ not json"
+    );
     std::fs::write(&path, "{}").unwrap();
     settings.update(cx, |s, cx| s.reload(cx));
     assert!(settings.read_with(cx, |s, _| s.error().is_none()));

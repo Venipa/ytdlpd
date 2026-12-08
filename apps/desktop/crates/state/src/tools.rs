@@ -24,6 +24,8 @@ pub enum ToolsEvent {
     },
     /// A tool was downloaded again.
     Reinstalled(ToolKind),
+    /// A re-download failed; the installed tool is back as it was.
+    ReinstallFailed { kind: ToolKind, error: EngineError },
     /// An update was installed and verified (`Ok`), or failed and left the old one in place.
     Updated {
         kind: ToolKind,
@@ -228,6 +230,11 @@ impl Tools {
         if self.jobs.contains_key(&kind) {
             return;
         }
+        // a failed re-download leaves the old install in place (`swap_in`): show it as it was
+        let before = self
+            .get(kind)
+            .filter(|s| s.state == ToolState::Ready)
+            .cloned();
         self.set_state(
             kind,
             ToolState::Downloading {
@@ -283,7 +290,16 @@ impl Tools {
                 cx.background_executor().timer(delay * attempt).await;
             }
             this.update(cx, |this, cx| {
-                this.set_state(kind, outcome);
+                match (force, before, &outcome) {
+                    (true, Some(old), ToolState::Failed(error)) => {
+                        cx.emit(ToolsEvent::ReinstallFailed {
+                            kind,
+                            error: error.clone(),
+                        });
+                        this.set(old);
+                    }
+                    _ => this.set_state(kind, outcome),
+                }
                 this.jobs.remove(&kind);
                 cx.notify();
             })
