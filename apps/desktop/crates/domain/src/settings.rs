@@ -158,6 +158,9 @@ pub struct Settings {
     pub tool_paths: ToolPaths,
     /// Hand downloads to aria2c (when one is found) instead of yt-dlp's own downloader.
     pub aria2c: bool,
+    /// YouTube's JavaScript runs in an installed bun, node or deno when one is found; off (the
+    /// default) it runs in the QuickJS built into the app.
+    pub js_auto: bool,
     /// Whether the custom argument lines below reach downloads.
     pub custom_args: bool,
     /// Custom yt-dlp arguments, one option (with its value) per line, as on the command line.
@@ -229,6 +232,7 @@ impl Default for Settings {
             cookies: Default::default(),
             tool_paths: Default::default(),
             aria2c: false,
+            js_auto: false,
             custom_args: false,
             ytdlp_args: vec![],
             aria2c_args: vec![],

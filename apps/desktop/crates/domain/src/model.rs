@@ -386,9 +386,10 @@ str_enum! {
 }
 
 impl ToolKind {
-    /// Tools the app works without (aria2c): never downloaded, never block "all ready".
+    /// Tools the app works without, never downloaded and never blocking "all ready": aria2c,
+    /// and the JS runtime (`Deno` is that row: bun, node or deno, else the built-in QuickJS).
     pub fn optional(self) -> bool {
-        self == ToolKind::Aria2c
+        matches!(self, ToolKind::Aria2c | ToolKind::Deno)
     }
 }
 
