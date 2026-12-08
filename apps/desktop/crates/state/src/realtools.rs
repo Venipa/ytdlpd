@@ -11,6 +11,9 @@ use futures::stream::BoxStream;
 use futures::{FutureExt as _, StreamExt as _};
 use tokio::runtime::Handle;
 
+/// Tool installs run one at a time (`tools::install` sweeps the shared temp dirs).
+static INSTALL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// Real tool detection and installation (ffmpeg, ffprobe; aria2c and the JS runtime are only detected).
 pub struct RealTools {
     handle: Handle,
@@ -289,6 +292,9 @@ impl RealTools {
                     .unbounded_send(ToolEvent::Progress { done, total })
                     .ok();
             };
+            // ffmpeg and ffprobe come from one archive and both start on a fresh machine; each
+            // install sweeps the other's temp files, so one at a time (ensure detects again inside)
+            let _one = INSTALL.lock().await;
             let done = match force {
                 true => ::tools::reinstall(tool, &dirs, &progress).await,
                 false => ::tools::ensure(tool, &dirs, None, &progress).await,
