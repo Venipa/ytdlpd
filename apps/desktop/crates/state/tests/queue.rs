@@ -454,6 +454,26 @@ fn restart_recovery_resume_on_start(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn quit_marks_running_and_queued_rows_interrupted(cx: &mut TestAppContext) {
+    use DownloadStatus::*;
+    // a normal quit: `resume_on_start` must find these rows on the next start
+    let r = rig(cx, |s| s.concurrent_global = 1, |_, _| {});
+    let a = r.enqueue(cx, "https://a.com/1");
+    let b = r.enqueue(cx, "https://b.org/1");
+    settle(cx, "a started", |_| r.started().len() == 1);
+    let done = r.downloads.update(cx, |d, cx| d.shutdown(cx));
+    cx.run_until_parked();
+    drop(done);
+    for id in [a, b] {
+        let row = r.row(cx, id);
+        assert_eq!(
+            (row.status, row.status_reason.as_deref()),
+            (Paused, Some("interrupted"))
+        );
+    }
+}
+
+#[gpui::test]
 fn pause_for_update_marks_rows_and_they_resume_on_start(cx: &mut TestAppContext) {
     use DownloadStatus::*;
     // relaunching for an update pauses running and queued rows with the reason `update`

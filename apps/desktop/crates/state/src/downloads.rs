@@ -69,6 +69,8 @@ pub struct Downloads {
     resume_on_start: bool,
     /// Set while the updater pauses rows: their reason becomes `update`, so the next start resumes them.
     pausing_for_update: bool,
+    /// Set while `shutdown` pauses rows: they are `interrupted`, so `resume_on_start` brings them back.
+    quitting: bool,
     scheduler: Scheduler,
     rng: XorShift,
     dirty: bool,
@@ -127,6 +129,7 @@ impl Downloads {
             max_attempts: current.max_attempts,
             resume_on_start: current.resume_on_start,
             pausing_for_update: false,
+            quitting: false,
             scheduler: Scheduler::default(),
             rng: XorShift(seed ^ 0x9E37_79B9_7F4A_7C15),
             dirty: false,
@@ -437,9 +440,11 @@ impl Downloads {
             .filter(|r| r.status.is_active() || r.status == DownloadStatus::Queued)
             .map(|r| r.id)
             .collect();
+        self.quitting = true;
         for id in ids {
             self.apply(id, StateEvent::Pause, cx);
         }
+        self.quitting = false;
         self.tick = None;
         let close = self.store.close();
         cx.spawn(async move |_, _| close.await)
@@ -478,6 +483,7 @@ impl Downloads {
         row.status_reason = match event {
             StateEvent::Interrupted => Some("interrupted".to_string()),
             StateEvent::Pause if self.pausing_for_update => Some(UPDATE_REASON.to_string()),
+            StateEvent::Pause if self.quitting => Some("interrupted".to_string()),
             _ => None,
         };
         if to == DownloadStatus::Probing {
