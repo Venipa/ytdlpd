@@ -249,16 +249,21 @@ export class Client {
   /** Unpair in the app (best effort), forget this instance's token and drop the connection. */
   async disconnect(): Promise<void> {
     if (this.state === "ready") await this.request({ type: "unpair" }).catch(() => undefined);
+    // detach first: the app closes with 4403 after unpairing, and onClose must not take that for a revocation
+    const ws = this.ws;
+    this.ws = undefined;
+    clearInterval(this.pinger);
+    clearTimeout(this.reconnect);
+    this.reconnect = undefined;
+    ws?.close();
     if (this.instance) {
       const t = await this.tokens();
       delete t[this.instance];
       await this.o.store.set("tokens", t);
     }
-    const ws = this.ws;
     this.unpaired = this.port === undefined ? undefined : { port: this.port };
     this.removed = false;
     await this.o.store.set("removed", false);
-    if (ws) { this.ws = undefined; clearInterval(this.pinger); ws.close(); }
     this.set("unpaired");
   }
 

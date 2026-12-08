@@ -23,7 +23,7 @@ function fakeApp(o: { port?: number; instance: string; tokens?: string[]; code?:
           case "auth": return tokens.has(m.token) ? reply({ type: "auth_ok", device: "d" }) : err("bad_token");
           case "pair": if (m.code !== o.code) return err("bad_code"); tokens.add("tok-" + o.instance); return reply(o.paired ?? { type: "paired", token: "tok-" + o.instance, device: m.device });
           case "ping": return reply({ type: "pong" });
-          case "unpair": tokens.clear(); return reply({ type: "unpaired" });
+          case "unpair": tokens.clear(); reply({ type: "unpaired" }); return ws.close(4403);
           case "check": return reply({ type: "checked", url: m.url, supported: m.url.includes("youtube"), extractor: null, name: null, kind: "video", presets: [{ id: "video:1080", label: "Video 1080p" }], preset: "video:1080" });
           case "add": return reply({ type: "added", download: 1, state: "queued", duplicate: false });
         }
@@ -191,7 +191,11 @@ describe("client", () => {
     expect(a.seen).toContain("unpair");
     expect(a.tokens.size).toBe(0);
     expect(store.data.tokens).toEqual({});
+    // the app's 4403 close after the reply arrives later and must not read as a revocation
+    await Bun.sleep(50);
     expect(c.state).toBe("unpaired");
+    expect(c.removed).toBe(false);
+    expect(store.data.removed).toBe(false);
     // offline: the request fails, the local token is still dropped
     const off = memory({ tokens: { a: "t" } });
     const d = new Client(opts(off, [1]));
