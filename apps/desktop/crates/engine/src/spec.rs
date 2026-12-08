@@ -229,13 +229,6 @@ pub fn to_opts(s: &JobSpec, env: &Env) -> Value {
             pps.push(json!({"key": "FFmpegEmbedSubtitle", "already_have_subtitle": false}));
         }
     }
-    if s.embed_metadata || s.embed_chapters {
-        pps.push(json!({"key": "FFmpegMetadata", "add_chapters": s.embed_chapters, "add_metadata": s.embed_metadata}));
-    }
-    if s.embed_thumbnail {
-        o.insert("writethumbnail".into(), json!(true));
-        pps.push(json!({"key": "EmbedThumbnail"}));
-    }
     if s.sponsorblock.mode != SponsorBlockMode::Off {
         let cats: Vec<String> = if s.sponsorblock.categories.is_empty() {
             DEFAULT_SPONSOR.iter().map(|c| c.to_string()).collect()
@@ -249,6 +242,16 @@ pub fn to_opts(s: &JobSpec, env: &Env) -> Value {
         };
         pps.push(json!({"key": "SponsorBlock", "categories": cats, "when": "after_filter"}));
         pps.push(json!({"key": "ModifyChapters", "remove_sponsor_segments": remove, "remove_chapters_patterns": [], "remove_ranges": [], "sponsorblock_chapter_title": "[SponsorBlock]: %(category_names)l", "force_keyframes": false}));
+    }
+    // yt-dlp's order: ModifyChapters before FFmpegMetadata, which writes the chapters; marking
+    // sponsors turns chapters on, as yt-dlp's --sponsorblock-mark does
+    let mark = s.sponsorblock.mode == SponsorBlockMode::Mark;
+    if s.embed_metadata || s.embed_chapters || mark {
+        pps.push(json!({"key": "FFmpegMetadata", "add_chapters": s.embed_chapters || mark, "add_metadata": s.embed_metadata}));
+    }
+    if s.embed_thumbnail {
+        o.insert("writethumbnail".into(), json!(true));
+        pps.push(json!({"key": "EmbedThumbnail"}));
     }
     if !pps.is_empty() {
         o.insert("postprocessors".into(), Value::Array(pps));
@@ -439,14 +442,14 @@ mod tests {
             keys,
             [
                 "FFmpegEmbedSubtitle",
-                "FFmpegMetadata",
-                "EmbedThumbnail",
                 "SponsorBlock",
-                "ModifyChapters"
+                "ModifyChapters",
+                "FFmpegMetadata",
+                "EmbedThumbnail"
             ]
         );
         assert_eq!(
-            o["postprocessors"][4]["remove_sponsor_segments"],
+            o["postprocessors"][2]["remove_sponsor_segments"],
             json!(["sponsor"])
         );
         assert!(o.get("remote_components").is_none());
@@ -464,6 +467,9 @@ mod tests {
         };
         let o = to_opts(&s, &Env::default());
         assert_eq!(o["postprocessors"][1]["remove_sponsor_segments"], json!([]));
+        // with metadata and chapters off, marking still writes the sponsor chapters
+        assert_eq!(o["postprocessors"][2]["key"], "FFmpegMetadata");
+        assert_eq!(o["postprocessors"][2]["add_chapters"], true);
         assert_eq!(o["cookiefile"], "C:/c.txt");
     }
 
