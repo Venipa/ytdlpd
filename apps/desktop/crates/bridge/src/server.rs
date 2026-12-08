@@ -53,25 +53,6 @@ impl Throttle {
     }
 }
 
-#[cfg(test)]
-mod throttle_tests {
-    use super::*;
-
-    #[test]
-    fn refusals_log_once_a_minute_with_a_count() {
-        let mut t = Throttle {
-            last: None,
-            held: 0,
-        };
-        let t0 = Instant::now();
-        assert_eq!(t.hit(t0), Some(1));
-        for _ in 0..50 {
-            assert_eq!(t.hit(t0 + Duration::from_secs(5)), None);
-        }
-        assert_eq!(t.hit(t0 + Duration::from_secs(61)), Some(51));
-    }
-}
-
 pub(crate) async fn accept_loop(inner: Arc<Inner>, listener: TcpListener) {
     let mut ctl = inner.ctl.subscribe();
     let mut last_warn: Option<Instant> = None;
@@ -505,5 +486,24 @@ struct Gone(Arc<Inner>, u64);
 impl Drop for Gone {
     fn drop(&mut self) {
         lock(&self.0.conns).remove(&self.1);
+    }
+}
+
+#[cfg(test)]
+mod throttle_tests {
+    use super::*;
+
+    #[test]
+    fn refusals_log_once_a_minute_with_a_count() {
+        let mut t = Throttle {
+            last: None,
+            held: 0,
+        };
+        let t0 = Instant::now();
+        assert_eq!(t.hit(t0), Some(1));
+        for _ in 0..50 {
+            assert_eq!(t.hit(t0 + Duration::from_secs(5)), None);
+        }
+        assert_eq!(t.hit(t0 + Duration::from_secs(61)), Some(51));
     }
 }
