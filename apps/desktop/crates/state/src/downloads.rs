@@ -71,6 +71,8 @@ pub struct Downloads {
     pausing_for_update: bool,
     /// Set while `shutdown` pauses rows: they are `interrupted`, so `resume_on_start` brings them back.
     quitting: bool,
+    /// Set by the updater while it will install on quit: a quit then pauses rows as `update`.
+    update_on_quit: bool,
     scheduler: Scheduler,
     rng: XorShift,
     dirty: bool,
@@ -130,6 +132,7 @@ impl Downloads {
             resume_on_start: current.resume_on_start,
             pausing_for_update: false,
             quitting: false,
+            update_on_quit: false,
             scheduler: Scheduler::default(),
             rng: XorShift(seed ^ 0x9E37_79B9_7F4A_7C15),
             dirty: false,
@@ -450,6 +453,12 @@ impl Downloads {
         cx.spawn(async move |_, _| close.await)
     }
 
+    /// Tells the queue the app installs an update when it quits, so `shutdown` pauses rows as
+    /// `update` (they resume on the next start whatever `resume_on_start` says).
+    pub fn set_update_on_quit(&mut self, on: bool) {
+        self.update_on_quit = on;
+    }
+
     /// Like `shutdown`, but the paused rows carry the reason `update` and resume on the next start
     /// whatever `resume_on_start` says (the updater relaunches the app).
     pub fn pause_for_update(&mut self, cx: &mut Context<Self>) -> Task<()> {
@@ -482,7 +491,11 @@ impl Downloads {
         row.updated_at = now;
         row.status_reason = match event {
             StateEvent::Interrupted => Some("interrupted".to_string()),
-            StateEvent::Pause if self.pausing_for_update => Some(UPDATE_REASON.to_string()),
+            StateEvent::Pause
+                if self.pausing_for_update || (self.quitting && self.update_on_quit) =>
+            {
+                Some(UPDATE_REASON.to_string())
+            }
             StateEvent::Pause if self.quitting => Some("interrupted".to_string()),
             _ => None,
         };

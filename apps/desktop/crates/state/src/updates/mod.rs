@@ -319,7 +319,15 @@ impl Updates {
 
     fn set(&mut self, state: UpdateState, cx: &mut Context<Self>) {
         self.state = state;
+        self.sync_quit_pause(cx);
         cx.notify();
+    }
+
+    /// Downloads paused by a quit that installs the update always come back, so the queue is told
+    /// when this is one.
+    fn sync_quit_pause(&self, cx: &mut Context<Self>) {
+        let on = self.install_on_quit && matches!(self.state, UpdateState::Ready(_));
+        self.downloads.update(cx, |d, _| d.set_update_on_quit(on));
     }
 
     /// Asks GitHub for a newer release on the chosen channel. Does nothing while a check or a
@@ -530,6 +538,7 @@ impl Updates {
     /// Turns "Install when I quit" on or off.
     pub fn toggle_install_on_quit(&mut self, cx: &mut Context<Self>) {
         self.install_on_quit = !self.install_on_quit;
+        self.sync_quit_pause(cx);
         cx.notify();
     }
 

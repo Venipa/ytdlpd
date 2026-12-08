@@ -86,7 +86,10 @@ pub(crate) fn status_text(
             ),
             MediaKind::Video => (t!("dl-status-merging"), theme.progress_bar),
         },
-        DownloadStatus::Paused if s.status_reason.as_deref() == Some("interrupted") => {
+        // a row that never started was only queued: nothing was interrupted
+        DownloadStatus::Paused
+            if s.status_reason.as_deref() == Some("interrupted") && s.started_at.is_some() =>
+        {
             (t!("dl-status-interrupted"), pencil)
         }
         DownloadStatus::Paused => (t!("dl-status-paused"), pencil),
