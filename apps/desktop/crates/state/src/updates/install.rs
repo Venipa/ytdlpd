@@ -63,10 +63,10 @@ impl Install {
 
     /// Schedules the prepared update to go in once this process exits, then the new copy to
     /// start when `relaunch`. The caller quits right after.
-    pub(super) fn launch(&self, prepared: &Path, relaunch: bool) -> Result<()> {
+    pub(super) fn launch(&self, prepared: &Path, relaunch: bool, sha256: &str) -> Result<()> {
         match self {
             #[cfg(windows)]
-            Self::Setup(exe) => setup(prepared, exe, relaunch),
+            Self::Setup(exe) => setup(prepared, exe, relaunch, sha256),
             #[cfg(target_os = "macos")]
             Self::Bundle(bundle) => after_exit(
                 r#"rm -rf "$2.old"; mv "$2" "$2.old" && { mv "$1" "$2" || mv "$2.old" "$2"; }; rm -rf "$2.old"; [ "$3" = 1 ] && exec /usr/bin/open "$2""#,
@@ -82,7 +82,7 @@ impl Install {
                 relaunch,
             ),
             Self::Managed => {
-                let _ = (prepared, relaunch);
+                let _ = (prepared, relaunch, sha256);
                 anyhow::bail!("this copy of ytdlpd does not update itself")
             }
         }
@@ -156,7 +156,7 @@ pub(super) fn writable(folder: &Path) -> bool {
 /// Starts the update card, which waits for this process, runs the installer silently into the same
 /// folder and opens ytdlpd again.
 #[cfg(windows)]
-fn setup(installer: &Path, exe: &Path, relaunch: bool) -> Result<()> {
+fn setup(installer: &Path, exe: &Path, relaunch: bool, sha256: &str) -> Result<()> {
     // the asset is named `ytdlpd-<version>-windows-<arch>-setup.exe`
     let to = installer
         .file_name()
@@ -168,6 +168,7 @@ fn setup(installer: &Path, exe: &Path, relaunch: bool) -> Result<()> {
         pid: std::process::id(),
         from: super::current_version().into(),
         to: to.into(),
+        sha256: sha256.into(),
         relaunch,
     };
     plan.start(exe)

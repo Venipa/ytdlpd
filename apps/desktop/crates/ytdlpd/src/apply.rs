@@ -148,6 +148,7 @@ impl Card {
                     Failure::Declined => t!("update-card-declined", version = plan.from.clone()),
                     Failure::StillRunning => t!("update-card-running"),
                     Failure::Start => t!("update-card-start"),
+                    Failure::Changed => t!("update-card-changed"),
                     Failure::Exit(code) => t!("update-card-exit", code = code.to_string()),
                 },
             ),

@@ -83,7 +83,7 @@ fn rig_after(
     let updates = cx.new(|cx| {
         let mut u = Updates::new(s, downloads, store, io, f, api, false, cx);
         u.set_key(&state::updates::testkit::test_key());
-        u.set_launcher(Arc::new(move |path, relaunch| {
+        u.set_launcher(Arc::new(move |path, relaunch, _| {
             l.lock().unwrap().push((path.to_path_buf(), relaunch));
             Ok(())
         }));

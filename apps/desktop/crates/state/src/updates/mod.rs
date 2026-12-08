@@ -125,8 +125,9 @@ pub enum UpdateState {
     },
 }
 
-/// Starts the prepared update after exit: `(path, relaunch)`. A seam so tests never spawn installers.
-pub type LaunchFn = Arc<dyn Fn(&Path, bool) -> anyhow::Result<()> + Send + Sync>;
+/// Starts the prepared update after exit: `(path, relaunch, sha256)`, the sum it was verified with.
+/// A seam so tests never spawn installers.
+pub type LaunchFn = Arc<dyn Fn(&Path, bool, &str) -> anyhow::Result<()> + Send + Sync>;
 
 /// The updater entity.
 pub struct Updates {
@@ -195,8 +196,9 @@ impl Updates {
         let quit = cx.on_app_quit(|this, _| {
             if this.install_on_quit
                 && let (UpdateState::Ready(_), Some(path)) = (&this.state, &this.staged)
-                && intact(path, this.staged_sum.as_deref())
-                && let Err(error) = (this.launch)(path, false)
+                && let Some(sum) = this.staged_sum.as_deref()
+                && intact(path, Some(sum))
+                && let Err(error) = (this.launch)(path, false, sum)
             {
                 log::warn!("updates: cannot install on quit: {error:#}");
             }
@@ -256,7 +258,7 @@ impl Updates {
             last_checked: None,
             updated: false,
             updates_itself: install.updates_itself(),
-            launch: Arc::new(|path, relaunch| Install::current().launch(path, relaunch)),
+            launch: Arc::new(|path, relaunch, sum| Install::current().launch(path, relaunch, sum)),
             task: None,
             _poll: poller,
             _settings: watch,
@@ -543,7 +545,8 @@ impl Updates {
             self.staged = None;
             return self.set(failed(UpdateError::Checksum, Some(release)), cx);
         }
-        if let Err(error) = (self.launch)(&path, true) {
+        let sum = self.staged_sum.clone().unwrap_or_default();
+        if let Err(error) = (self.launch)(&path, true, &sum) {
             log::warn!("updates: cannot start the installer: {error:#}");
             return self.set(failed(UpdateError::Install, Some(release)), cx);
         }
@@ -754,7 +757,7 @@ async fn listed_sum(
     })
 }
 
-/// Whether the package at `path` still has the checksum it was verified with. A package that is
+/// Whether the package at `path` still has the checksum it was verified with. A package that
 /// is a folder (the `.app` copied off a macOS dmg) cannot be checked again and passes; a missing
 /// package fails.
 // shortcut: hashes on the calling thread (~0.3 s for the 100 MB setup), fine at relaunch and quit.
@@ -763,21 +766,27 @@ fn intact(path: &Path, sum: Option<&str>) -> bool {
     if path.is_dir() {
         return true;
     }
-    let hashed = std::fs::File::open(path).and_then(|mut f| {
-        use std::io::Read as _;
-        let (mut hasher, mut buf) = (Sha256::new(), vec![0u8; 1 << 16]);
-        loop {
-            match f.read(&mut buf)? {
-                0 => break Ok(hasher.finalize()),
-                n => hasher.update(&buf[..n]),
-            }
-        }
-    });
-    match hashed {
-        Ok(h) => h.iter().map(|b| format!("{b:02x}")).collect::<String>() == sum,
+    match std::fs::File::open(path).and_then(|mut f| hex_of(&mut f)) {
+        Ok(got) => got == sum,
         Err(e) => {
             log::warn!("updates: cannot check the package again: {e}");
             false
         }
     }
+}
+
+/// The lower-case hex sha256 of everything `reader` yields.
+fn hex_of(reader: &mut impl std::io::Read) -> std::io::Result<String> {
+    let (mut hasher, mut buf) = (Sha256::new(), vec![0u8; 1 << 16]);
+    loop {
+        match reader.read(&mut buf)? {
+            0 => break,
+            n => hasher.update(&buf[..n]),
+        }
+    }
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
 }

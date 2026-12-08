@@ -37,6 +37,7 @@ update-card-failed = Update not installed
 update-card-declined = Permission was declined. ytdlpd { $version } is unchanged.
 update-card-running = ytdlpd is still running. Quit it and try again.
 update-card-start = The installer could not be started.
+update-card-changed = The installer changed after it was checked. Nothing was installed.
 update-card-exit = The installer stopped with code { $code }.
 update-card-log = Open log
 update-card-open = Open { $version }

@@ -40,6 +40,8 @@ pub struct Plan {
     pub from: String,
     /// The version the installer brings.
     pub to: String,
+    /// The sha256 the installer was verified with; the card hashes it again right before launch.
+    pub sha256: String,
     /// Opens the app again afterwards.
     pub relaunch: bool,
 }
@@ -53,6 +55,8 @@ pub enum Failure {
     StillRunning,
     /// The installer did not start.
     Start,
+    /// The installer is not the file that was verified.
+    Changed,
     /// The installer ended with this code.
     Exit(u32),
 }
@@ -119,9 +123,29 @@ impl Plan {
         )
     }
 
+    /// Opens the installer for reading only, so nothing can write to it, and checks it still has
+    /// the checksum the app verified. Keep the handle open until the installer has started.
+    fn locked(&self) -> Result<std::fs::File, Failure> {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        const FILE_SHARE_READ: u32 = 1;
+        let mut file = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(&self.installer)
+            .map_err(|_| Failure::Changed)?;
+        match super::hex_of(&mut file) {
+            Ok(got) if got == self.sha256 => Ok(file),
+            _ => Err(Failure::Changed),
+        }
+    }
+
     /// Installs, calling `percent` as Setup reports progress. Blocking.
     pub fn run(&self, mut percent: impl FnMut(u8)) -> Result<(), Failure> {
         wait_exit(self.pid)?;
+        // the installer may have been swapped since the app checked it, and this runs elevated
+        let _held = self.locked().inspect_err(|_| {
+            log::warn!("updates: the installer is not the verified file; not running it");
+        })?;
         std::fs::remove_file(self.progress()).ok();
         std::fs::remove_file(self.log()).ok();
         let writable = super::install::writable(&self.dir);
@@ -204,6 +228,7 @@ mod tests {
             pid: 1,
             from: "1.0.5".into(),
             to: "1.0.6".into(),
+            sha256: "0".repeat(64),
             relaunch: true,
         }
     }
@@ -214,6 +239,26 @@ mod tests {
         let base = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART";
         assert_eq!(plan().setup_args(true), format!("{base} {rest}"));
         assert_eq!(plan().setup_args(false), format!("{base} /ALLUSERS {rest}"));
+    }
+
+    #[test]
+    fn an_installer_other_than_the_verified_one_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let installer = dir.path().join("s.exe");
+        std::fs::write(&installer, b"setup").unwrap();
+        let mut p = Plan {
+            installer: installer.clone(),
+            sha256: "0".repeat(64),
+            ..plan()
+        };
+        assert_eq!(p.locked().err(), Some(Failure::Changed));
+        p.sha256 = super::super::testkit::sha256_hex(b"setup");
+        let held = p.locked().expect("matches");
+        // nobody can write to it while the card holds it
+        assert!(std::fs::write(&installer, b"swapped").is_err());
+        drop(held);
+        std::fs::remove_file(&installer).unwrap();
+        assert_eq!(p.locked().err(), Some(Failure::Changed));
     }
 
     #[test]
