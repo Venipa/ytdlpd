@@ -9,9 +9,12 @@ export const isHttp = (u?: string): u is string => {
 /** Only our own extension (content scripts or pages) may talk to the worker. */
 export const isOwn = (s: Sender, extId: string): boolean => s.id === extId;
 
-/** Our popup page: allowed to name a URL itself (it is the user's explicit "Download this page"). */
-export const isPopup = (s: Sender, extId: string): boolean =>
-  isOwn(s, extId) && (s.url ?? "").startsWith(`chrome-extension://${extId}/popup.html`);
+/**
+ * Our popup page: allowed to name a URL itself (it is the user's explicit "Download this page").
+ * `popupUrl` is `chrome.runtime.getURL("popup.html")`: Firefox serves it from moz-extension://<uuid>/.
+ */
+export const isPopup = (s: Sender, extId: string, popupUrl: string): boolean =>
+  isOwn(s, extId) && (s.url ?? "").startsWith(popupUrl);
 
 /** A content script in a web page (has a tab and an http(s) frame URL). */
 export const isContent = (s: Sender, extId: string): boolean =>

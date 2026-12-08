@@ -5,7 +5,8 @@ import { WireError, type Checked } from "../src/protocol";
 
 const ID = "abcdefghijklmnopabcdefghijklmnop";
 const content = (url: string, frameId = 0, tabUrl?: string) => ({ id: ID, url, frameId, tab: { id: 7, url: tabUrl } });
-const popup = { id: ID, url: `chrome-extension://${ID}/popup.html` };
+const POPUP = `chrome-extension://${ID}/popup.html`;
+const popup = { id: ID, url: POPUP };
 
 const checked = (supported: boolean): Checked => ({ url: "", supported, extractor: null, name: "YouTube", kind: "video", presets: [{ id: "video:1080", label: "Video 1080p" }], preset: "video:1080" });
 
@@ -22,7 +23,7 @@ function setup(supportedUrls: string[]) {
   const hosts: string[] = [];
   const data: Record<string, any> = {};
   const store = { get: async (k: string) => data[k], set: async (k: string, v: any) => { data[k] = v; } };
-  return { calls, tops, hosts, data, handle: makeHandler({ client, extId: ID, tops, store, setMenuHost: (h) => hosts.push(h) }) };
+  return { calls, tops, hosts, data, handle: makeHandler({ client, extId: ID, popupUrl: POPUP, tops, store, setMenuHost: (h) => hosts.push(h) }) };
 }
 
 describe("sender checks", () => {
@@ -42,8 +43,12 @@ describe("sender checks", () => {
   });
 
   test("popup page check needs the popup url", () => {
-    expect(isPopup({ id: ID, url: `chrome-extension://${ID}/other.html` }, ID)).toBe(false);
-    expect(isPopup(popup, ID)).toBe(true);
+    expect(isPopup({ id: ID, url: `chrome-extension://${ID}/other.html` }, ID, POPUP)).toBe(false);
+    expect(isPopup(popup, ID, POPUP)).toBe(true);
+    // Firefox: a fixed id, but the page lives under a random moz-extension uuid
+    const fx = "moz-extension://8f2c1e4a-0b7d-4c3e-9a51-2d6f0e7b9c10/popup.html";
+    expect(isPopup({ id: "extension@ytdlpd", url: fx }, "extension@ytdlpd", fx)).toBe(true);
+    expect(isPopup({ id: "extension@ytdlpd", url: fx }, "extension@ytdlpd", POPUP)).toBe(false);
     expect(isContent({ id: ID, url: "chrome://x", tab: { id: 1 } }, ID)).toBe(false);
   });
 
@@ -143,7 +148,7 @@ describe("sender checks", () => {
       connect: async () => { connects.push(1); },
       check: (u: string) => new Promise((res) => gates.push(() => res(checked(true)))),
     };
-    const handle = makeHandler({ client, extId: ID, tops: new Map(), store: { get: async () => undefined, set: async () => {} }, setMenuHost: () => {} });
+    const handle = makeHandler({ client, extId: ID, popupUrl: POPUP, tops: new Map(), store: { get: async () => undefined, set: async () => {} }, setMenuHost: () => {} });
     expect(await handle({ t: "check-link", url: "https://a.example/1" }, content("https://p.example/"))).toMatchObject({ ok: false, code: "offline" });
     expect(connects.length).toBe(1);
     client.state = "ready";
@@ -165,7 +170,7 @@ describe("sender checks", () => {
   test("a lost top URL is asked from the top frame", async () => {
     const client: any = { state: "ready" };
     const asked: number[] = [];
-    const handle = makeHandler({ client, extId: ID, tops: new Map(), store: { get: async () => undefined, set: async () => {} }, askTop: async (id) => { asked.push(id); return "https://top.example/"; }, setMenuHost: () => {} });
+    const handle = makeHandler({ client, extId: ID, popupUrl: POPUP, tops: new Map(), store: { get: async () => undefined, set: async () => {} }, askTop: async (id) => { asked.push(id); return "https://top.example/"; }, setMenuHost: () => {} });
     expect(await handle({ t: "view" }, content("https://cdn.example/e", 2))).toMatchObject({ host: "top.example" });
     expect(asked).toEqual([7]);
   });
@@ -173,7 +178,7 @@ describe("sender checks", () => {
   test("wire errors become reply codes", async () => {
     const calls: any[] = [];
     const client: any = { state: "ready", check: async () => { throw new WireError("busy"); } };
-    const handle = makeHandler({ client, extId: ID, tops: new Map(), store: { get: async () => undefined, set: async () => {} }, setMenuHost: () => {} });
+    const handle = makeHandler({ client, extId: ID, popupUrl: POPUP, tops: new Map(), store: { get: async () => undefined, set: async () => {} }, setMenuHost: () => {} });
     expect(await handle({ t: "check", cover: false }, content("https://a.example/"))).toMatchObject({ ok: false, code: "busy" });
     expect(calls).toEqual([]);
   });

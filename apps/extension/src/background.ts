@@ -36,6 +36,7 @@ const tops = new Map<number, string>();
 const handle = makeHandler({
   client,
   extId: chrome.runtime.id,
+  popupUrl: chrome.runtime.getURL("popup.html"),
   tops,
   store,
   askTop: async (id) => { try { return (await chrome.tabs.sendMessage(id, { t: "where" }, { frameId: 0 }))?.url; } catch { return undefined; } },

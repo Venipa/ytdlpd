@@ -11,6 +11,8 @@ export type Reply =
 export interface Deps {
   client: Client;
   extId: string;
+  /** `chrome.runtime.getURL("popup.html")`. */
+  popupUrl: string;
   /** Top-frame URL per tab, taken from top-frame messages (the sender URL), for the subframe fallback. */
   tops: Map<number, string>;
   setMenuHost: (host: string) => void;
@@ -25,7 +27,7 @@ const fail = (e: unknown): Reply =>
 
 /** The service worker's message handler; every branch checks who sent it first. */
 export function makeHandler(d: Deps) {
-  const { client, extId } = d;
+  const { client, extId, popupUrl } = d;
 
   /** First supported URL among candidates, else the last answer. */
   async function find(urls: string[]): Promise<{ url: string; checked: Checked }> {
@@ -55,7 +57,7 @@ export function makeHandler(d: Deps) {
 
   return async function handle(msg: Msg, s: Sender): Promise<Reply> {
     if (!isOwn(s, extId)) return { ok: false, code: "unauthorized" };
-    const popup = isPopup(s, extId);
+    const popup = isPopup(s, extId, popupUrl);
     const content = isContent(s, extId);
     if (!popup && !content) return { ok: false, code: "unauthorized" };
     try {
