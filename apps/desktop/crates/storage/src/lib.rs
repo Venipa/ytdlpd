@@ -50,7 +50,10 @@ impl Db {
             .context("cannot open database")?;
         let db = Db { pool };
         if existed && db.pending_migrations().await? > 0 {
-            db.backup(path, app_version).await?;
+            // a failed backup must not keep the app from starting
+            if let Err(error) = db.backup(path, app_version).await {
+                log::warn!("storage: cannot back up the database before migrating: {error:#}");
+            }
         }
         MIGRATOR
             .run(&db.pool)

@@ -1072,4 +1072,23 @@ mod tests {
         assert!(Db::open(&path, "1.0.2").await.is_err());
         assert!(dir.path().join("ytdlpd.db.bak-1.0.2").exists());
     }
+
+    #[tokio::test]
+    async fn failed_backup_does_not_block_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ytdlpd.db");
+        let db = Db::open(&path, "1.0.0").await.unwrap();
+        // make migration 2 pending again
+        sqlx::query("ALTER TABLE downloads DROP COLUMN size_before_fix")
+            .execute(db.pool())
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM _sqlx_migrations WHERE version = 2")
+            .execute(db.pool())
+            .await
+            .unwrap();
+        db.close().await;
+        // a version with a slash makes the backup destination unwritable
+        Db::open(&path, "x/y").await.unwrap();
+    }
 }
