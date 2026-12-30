@@ -15,7 +15,7 @@ fn now() -> i64 {
     SystemClock.now_ms()
 }
 
-/// Columns of `DownloadSummary`; deliberately excludes `options_json` (and `info_json` lives in another table).
+/// Columns of `DownloadSummary`; deliberately excludes `options_json`.
 macro_rules! summary_cols {
     () => {
         "id, url, domain, extractor, video_id, title, uploader, duration_s, thumbnail_url, thumbnail_path, \
@@ -131,8 +131,6 @@ pub struct NewDownload {
     pub output_dir: Option<String>,
     pub playlist_id: Option<i64>,
     pub playlist_index: Option<i64>,
-    /// Trimmed info dict stored in `download_meta` (re-opens Choose formats).
-    pub info_json: Option<String>,
 }
 
 impl NewDownload {
@@ -156,7 +154,6 @@ impl NewDownload {
             output_dir: Some(spec.output_dir.clone()),
             playlist_id: None,
             playlist_index: spec.playlist_index.map(i64::from),
-            info_json: None,
         })
     }
 }
@@ -184,7 +181,6 @@ pub struct DownloadDetail {
     pub options_json: String,
     pub output_dir: Option<String>,
     pub webpage_url: Option<String>,
-    pub info_json: Option<String>,
 }
 
 /// One log line.
@@ -235,7 +231,7 @@ struct ToolRaw {
 impl Db {
     // ---- downloads ----
 
-    /// Inserts a queued download (and its meta) at the end of the queue.
+    /// Inserts a queued download at the end of the queue.
     pub async fn insert_download(&self, d: &NewDownload) -> Result<DownloadId> {
         let t = now();
         let domain = if d.domain.is_empty() {
@@ -243,7 +239,6 @@ impl Db {
         } else {
             d.domain.clone()
         };
-        let mut tx = self.pool.begin().await?;
         let id: i64 = sqlx::query_scalar(
             "INSERT INTO downloads (url, webpage_url, extractor, video_id, domain, title, uploader, duration_s, thumbnail_url, \
              kind, preset, format_spec, format_label, options_json, status, output_dir, playlist_id, playlist_index, position, \
@@ -269,17 +264,9 @@ impl Db {
         .bind(d.playlist_id)
         .bind(d.playlist_index)
         .bind(t)
-        .fetch_one(&mut *tx)
+        .fetch_one(&self.pool)
         .await
         .context("cannot insert download")?;
-        if let Some(info) = &d.info_json {
-            sqlx::query("INSERT INTO download_meta (download_id, info_json) VALUES (?1, ?2)")
-                .bind(id)
-                .bind(info)
-                .execute(&mut *tx)
-                .await?;
-        }
-        tx.commit().await?;
         Ok(DownloadId(id))
     }
 
@@ -465,7 +452,7 @@ impl Db {
         rows.into_iter().map(SummaryRow::into_summary).collect()
     }
 
-    /// One row with spec and info (detail panel, retry, re-open Choose formats).
+    /// One row with its spec (detail panel, retry).
     pub async fn get_detail(&self, id: DownloadId) -> Result<Option<DownloadDetail>> {
         let Some(row): Option<SummaryRow> = sqlx::query_as(concat!(
             "SELECT ",
@@ -483,22 +470,16 @@ impl Db {
                 .bind(id.0)
                 .fetch_one(&self.pool)
                 .await?;
-        let info_json =
-            sqlx::query_scalar("SELECT info_json FROM download_meta WHERE download_id = ?1")
-                .bind(id.0)
-                .fetch_optional(&self.pool)
-                .await?;
         Ok(Some(DownloadDetail {
             summary: row.into_summary()?,
             format_spec,
             options_json,
             output_dir,
             webpage_url,
-            info_json,
         }))
     }
 
-    /// Deletes the row (meta and logs cascade). An active row must be cancelled first (caller's rule).
+    /// Deletes the row (logs cascade). An active row must be cancelled first (caller's rule).
     pub async fn delete_download(&self, id: DownloadId) -> Result<bool> {
         let r = sqlx::query("DELETE FROM downloads WHERE id = ?1")
             .bind(id.0)
@@ -530,8 +511,8 @@ impl Db {
             } else {
                 d.domain.clone()
             };
-            let id: i64 = sqlx::query_scalar(
-                "INSERT INTO downloads (url, extractor, video_id, domain, title, uploader, duration_s, kind, preset,                  format_spec, format_label, options_json, status, status_reason, progress, bytes_total, file_path, file_size,                  error_code, error_message, attempts, next_attempt_at, position, created_at, finished_at, updated_at, thumbnail_url)                  VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,                  CASE WHEN ?13 IN ('completed','failed','cancelled') THEN ?24 END, ?24, ?25) RETURNING id",
+            sqlx::query(
+                "INSERT INTO downloads (url, extractor, video_id, domain, title, uploader, duration_s, kind, preset,                  format_spec, format_label, options_json, status, status_reason, progress, bytes_total, file_path, file_size,                  error_code, error_message, attempts, next_attempt_at, position, created_at, finished_at, updated_at, thumbnail_url)                  VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,                  CASE WHEN ?13 IN ('completed','failed','cancelled') THEN ?24 END, ?24, ?25)",
             )
             .bind(&d.url)
             .bind(&d.extractor)
@@ -558,16 +539,9 @@ impl Db {
             .bind(i as f64 + 1.0)
             .bind(r.created_at)
             .bind(&d.thumbnail_url)
-            .fetch_one(&mut *tx)
+            .execute(&mut *tx)
             .await
             .context("cannot seed download")?;
-            if let Some(info) = &d.info_json {
-                sqlx::query("INSERT INTO download_meta (download_id, info_json) VALUES (?1, ?2)")
-                    .bind(id)
-                    .bind(info)
-                    .execute(&mut *tx)
-                    .await?;
-            }
         }
         tx.commit().await?;
         Ok(())
@@ -739,7 +713,6 @@ mod tests {
     async fn add(db: &Db, url: &str) -> DownloadId {
         let mut n = NewDownload::from_spec(&spec(url)).unwrap();
         n.title = Some("Hello World".into());
-        n.info_json = Some(r#"{"formats":[]}"#.into());
         db.insert_download(&n).await.unwrap()
     }
 
@@ -756,7 +729,6 @@ mod tests {
         assert_eq!(list[0].status, DownloadStatus::Queued);
 
         let d = db.get_detail(a).await.unwrap().unwrap();
-        assert_eq!(d.info_json.as_deref(), Some(r#"{"formats":[]}"#));
         let back: JobSpec = serde_json::from_str(&d.options_json).unwrap();
         assert_eq!(back, spec("https://www.example.com/a")); // retry reproduces the spec incl. extra args
         assert!(db.get_detail(DownloadId(999)).await.unwrap().is_none());
@@ -765,20 +737,11 @@ mod tests {
         assert!(db.delete_download(a).await.unwrap());
         assert!(!db.delete_download(a).await.unwrap());
         assert_eq!(db.list_logs(a).await.unwrap().len(), 0); // cascade
-        let meta: i64 = sqlx::query_scalar("SELECT count(*) FROM download_meta")
-            .fetch_one(db.pool())
-            .await
-            .unwrap();
-        assert_eq!(meta, 1);
     }
 
     #[tokio::test]
     async fn summaries_no_blobs() {
-        assert!(
-            !SUMMARY_COLS.contains("options_json")
-                && !SUMMARY_COLS.contains("info_json")
-                && !SUMMARY_COLS.contains("format_spec")
-        );
+        assert!(!SUMMARY_COLS.contains("options_json") && !SUMMARY_COLS.contains("format_spec"));
     }
 
     #[tokio::test]
@@ -980,7 +943,6 @@ mod tests {
             [
                 "app_state",
                 "download_logs",
-                "download_meta",
                 "downloads",
                 "playlists",
                 "tools"
@@ -1071,6 +1033,72 @@ mod tests {
         // the backup happens before migrating (re-running 0001 over existing tables then fails, which is fine here)
         assert!(Db::open(&path, "1.0.2").await.is_err());
         assert!(dir.path().join("ytdlpd.db.bak-1.0.2").exists());
+    }
+
+    #[tokio::test]
+    async fn upgrade_forgets_the_cookies_1_1_0_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ytdlpd.db");
+        let db = Db::open(&path, "1.1.0").await.unwrap();
+        let kept = add(&db, "https://a.com/kept").await;
+        let gone = add(&db, "https://a.com/gone").await;
+        // the database as 1.1.0 left it, with one download deleted since (its pages are only marked free)
+        sqlx::raw_sql(
+            "CREATE TABLE download_meta (download_id INTEGER PRIMARY KEY REFERENCES downloads(id) ON DELETE CASCADE, info_json TEXT NOT NULL); \
+             DELETE FROM _sqlx_migrations WHERE version = 3; \
+             DELETE FROM app_state",
+        )
+        .execute(db.pool())
+        .await
+        .unwrap();
+        for id in [kept, gone] {
+            sqlx::query("INSERT INTO download_meta (download_id, info_json) VALUES (?1, ?2)")
+                .bind(id.0)
+                .bind("SID=FAKESECRET123;".repeat(2000))
+                .execute(db.pool())
+                .await
+                .unwrap();
+        }
+        db.append_log(kept, "debug", "ffmpeg -y -cookies \"SID=FAKESECRET123;\"")
+            .await
+            .unwrap();
+        db.append_log(kept, "info", "an ordinary line")
+            .await
+            .unwrap();
+        db.delete_download(gone).await.unwrap();
+        db.close().await;
+        std::fs::copy(&path, dir.path().join("ytdlpd.db.bak-1.0.0")).unwrap();
+        std::fs::copy(&path, dir.path().join("before")).unwrap();
+        // a file that cannot be cleared must not stop the start, nor be forgotten
+        let stuck = dir.path().join("ytdlpd.db.bak-0.9.0");
+        std::fs::write(&stuck, "not a database").unwrap();
+        Db::open(&path, "1.2.0").await.unwrap().close().await;
+        std::fs::copy(dir.path().join("before"), &stuck).unwrap();
+        std::fs::remove_file(dir.path().join("before")).unwrap();
+
+        let db = Db::open(&path, "1.2.0").await.unwrap();
+        assert_eq!(db.list_summaries().await.unwrap().len(), 1);
+        db.close().await;
+        let mut files = vec![];
+        for file in std::fs::read_dir(dir.path()).unwrap().flatten() {
+            let name = file.file_name().to_string_lossy().into_owned();
+            let bytes = std::fs::read(file.path()).unwrap();
+            let has = |text: &str| bytes.windows(text.len()).any(|w| w == text.as_bytes());
+            assert!(!has("FAKESECRET123"), "{name} still holds the cookie");
+            assert!(has("https://a.com/kept"), "{name} lost the download");
+            assert!(has("an ordinary line"), "{name} lost the log");
+            files.push(name);
+        }
+        files.sort();
+        assert_eq!(
+            files,
+            [
+                "ytdlpd.db",
+                "ytdlpd.db.bak-0.9.0",
+                "ytdlpd.db.bak-1.0.0",
+                "ytdlpd.db.bak-1.2.0"
+            ]
+        );
     }
 
     #[tokio::test]

@@ -321,7 +321,7 @@ impl Downloads {
         cx.notify();
     }
 
-    /// Adds a queued download. `probe` fills title, uploader and the stored info (re-opens Choose formats).
+    /// Adds a queued download. `probe` fills title and uploader.
     /// The task resolves with the new id once the row is stored.
     pub fn enqueue(
         &mut self,
@@ -343,7 +343,6 @@ impl Downloads {
             new.uploader = p.uploader.clone();
             new.duration_s = p.duration_s;
             new.thumbnail_url = p.thumbnail_url.clone();
-            new.info_json = p.info_json.clone();
         }
         let stored = new.clone();
         let read = self

@@ -234,7 +234,7 @@ pub struct JobSpec {
     pub smaller_height: Option<u32>,
 }
 
-/// List row; never carries `options_json` or `info_json`. `title_lc`/`uploader_lc` are precomputed for filtering.
+/// List row; never carries `options_json`. `title_lc`/`uploader_lc` are precomputed for filtering.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DownloadSummary {
     pub id: DownloadId,
@@ -369,8 +369,6 @@ pub struct ProbeResult {
     pub formats: Vec<FormatInfo>,
     /// `Some` when the URL is a playlist; `title`/`id` then describe the playlist.
     pub entries: Option<Vec<PlaylistEntry>>,
-    /// Trimmed info dict (no heatmap/thumbnails, with formats) as stored in `download_meta`.
-    pub info_json: Option<String>,
 }
 
 impl ProbeResult {

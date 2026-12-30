@@ -206,11 +206,6 @@ CREATE INDEX downloads_created ON downloads (created_at DESC);
 CREATE INDEX downloads_queue   ON downloads (status, position);
 CREATE INDEX downloads_media   ON downloads (extractor, video_id);  -- "already downloaded" hint
 
-CREATE TABLE download_meta (
-  download_id INTEGER PRIMARY KEY REFERENCES downloads(id) ON DELETE CASCADE,
-  info_json TEXT NOT NULL              -- trimmed info dict: no heatmap or thumbnails, WITH formats (re-opens Choose formats)
-);
-
 CREATE TABLE download_logs (
   id INTEGER PRIMARY KEY,
   download_id INTEGER NOT NULL REFERENCES downloads(id) ON DELETE CASCADE,
@@ -226,7 +221,7 @@ CREATE TABLE tools (
 
 CREATE TABLE app_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);   -- first_run_done, ytdlp_active_site, ...
 ```
-Six tables. `list_summaries` never selects `options_json` or `info_json` (a test asserts it). Filter and search run in memory on `DownloadSummary` with precomputed lowercase `title_lc` and `uploader_lc` (about 10 MB at 50k rows; no FTS5, D-005). Settings are in settings.json, not the DB. Cookie files are copied into `data/cookies/`.
+Five tables. yt-dlp's info dict is never stored: it can contain sign-in cookies (up to 1.1.0 it was, in `download_meta`; `0003` drops the table and `Db::open` clears it from the file and its backups). `list_summaries` never selects `options_json` (a test asserts it). Filter and search run in memory on `DownloadSummary` with precomputed lowercase `title_lc` and `uploader_lc` (about 10 MB at 50k rows; no FTS5, D-005). Settings are in settings.json, not the DB. Cookie files are copied into `data/cookies/`.
 
 ## 12. settings.json (hot reload, maple pattern; D-006)
 Located in the config dir; `notify` watcher with debounced save; invalid JSON keeps the last good value and logs. Field names are snake_case (plan values, owner may rename before 1.0). Every field must be referenced outside the settings crate (`tests/settings_used.rs`, allowlist file for deliberate future ones).
@@ -271,7 +266,7 @@ Dev builds use `ytdlpd.dev`. Never literal paths: `storage::app_dir_name()`.
 `log` + `env_logger` (as maple), subsystem-prefixed lines; app log `logs/ytdlpd.log` rotated 5 x 2 MB; `RUST_LOG=ytdlpd=debug,engine=trace`. yt-dlp lines are forwarded through the engine logger with the job id into `download_logs`. Startup logs `startup: first_frame ms=...` and Python init timing.
 
 ## 15. Security (D-018, D-031)
-- Cookies are secrets: cookie files are copied to `data/cookies/` with a restricted ACL (`icacls /inheritance:r` plus the user on Windows, mode 0600 on unix), never stored in settings.json, never logged. Log scrubbing removes `Cookie:` and `Authorization` values and URL query values for keys like `token`, `key`, `sig` before lines reach `download_logs` or the log file (test: values never appear).
+- Cookies are secrets: cookie files are copied to `data/cookies/` with a restricted ACL (`icacls /inheritance:r` plus the user on Windows, mode 0600 on unix), never stored in settings.json, never logged. Log lines of yt-dlp and the programs it starts end at the first cookie or `Authorization` value before they reach `download_logs` or the log file (`engine::runtime::hide_secrets`, tested). URL query values (`token`, `key`, `sig`) are not removed.
 - Chrome on Windows: app-bound encryption breaks Chrome cookie extraction since Chrome 127; the UI recommends Firefox or a cookies file (copy rule in design.md). Cookies from a running browser may be locked: `cookies_locked`.
 - Archive hardening: reject entries with `..` or absolute paths (zip-slip), reject unpacked size beyond the declared entry sizes, extract to a temp dir first.
 - Checksums fail closed: on mismatch delete the temp file, show expected and actual prefixes, never retry silently more than once, never fall back to an unverified binary; when the checksum file is missing (for example BtbN `latest` being republished) fail with a Try again button.

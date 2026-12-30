@@ -30,17 +30,9 @@ fn f(v: &Value, k: &str) -> Option<f64> {
     v.get(k).and_then(Value::as_f64)
 }
 
-/// Keys dropped from the info dict stored in `download_meta` (size, not needed later).
-const TRIM: [&str; 5] = [
-    "heatmap",
-    "thumbnails",
-    "automatic_captions",
-    "subtitles",
-    "entries",
-];
-
 /// Build the typed result from a sanitized yt-dlp info dict. Tolerant: missing or oddly typed
-/// fields become `None`. `url` is what the user typed.
+/// fields become `None`. `url` is what the user typed. The dict itself is not kept: yt-dlp puts
+/// the sign-in cookies in it.
 pub fn from_info(url: &str, v: &Value) -> ProbeResult {
     let formats = v
         .get("formats")
@@ -95,12 +87,6 @@ pub fn from_info(url: &str, v: &Value) -> ProbeResult {
             })
             .collect()
     });
-    let mut trimmed = v.clone();
-    if let Some(o) = trimmed.as_object_mut() {
-        TRIM.iter().for_each(|k| {
-            o.remove(*k);
-        });
-    }
     ProbeResult {
         url: url.to_string(),
         webpage_url: s(v, "webpage_url"),
@@ -112,7 +98,6 @@ pub fn from_info(url: &str, v: &Value) -> ProbeResult {
         thumbnail_url: s(v, "thumbnail"),
         formats,
         entries,
-        info_json: Some(trimmed.to_string()),
     }
 }
 
@@ -171,10 +156,19 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn a_probe_result_carries_no_cookies() {
+        let secret = "SID=FAKESECRET123; Domain=a.com";
+        let info =
+            json!({"id":"a","cookies":secret,"formats":[{"format_id":"1","cookies":secret}]});
+        let kept = serde_json::to_string(&from_info("u", &info)).unwrap();
+        assert!(!kept.contains("FAKESECRET123"), "{kept}");
+    }
+
+    #[test]
     fn from_info_single_and_flat_playlist() {
         let one = from_info(
             "u",
-            &json!({"id":"a","title":"T","duration":6.0,"formats":[{"format_id":"1","height":90,"filesize_approx":10.5,"ext":"mp4","protocol":"https"}],"extractor_key":"Generic","heatmap":[1]}),
+            &json!({"id":"a","title":"T","duration":6.0,"formats":[{"format_id":"1","height":90,"filesize_approx":10.5,"ext":"mp4","protocol":"https"}],"extractor_key":"Generic"}),
         );
         assert_eq!(
             (one.id.as_deref(), one.title.as_deref(), one.is_playlist()),
@@ -185,7 +179,6 @@ mod tests {
             (Some(90), Some(10))
         );
         assert_eq!(one.formats[0].protocol.as_deref(), Some("https"));
-        assert!(!one.info_json.unwrap().contains("heatmap"));
         let pl = from_info(
             "u",
             &json!({"id":"p","_type":"playlist","entries":[{"id":"1","url":"u1"},null,{"id":"2","title":"x"}]}),
