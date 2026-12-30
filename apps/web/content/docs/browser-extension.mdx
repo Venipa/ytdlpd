@@ -18,6 +18,8 @@ Each <Repo path="/releases">release</Repo> carries the extension next to the app
 | `ytdlpd-firefox.xpi` | Firefox 128 or later |
 | `ytdlpd-extension-<version>-source.zip` | The source it was built from |
 
+The extension has the same version number as the app. Its popup shows it at the bottom once it is connected.
+
 **Chrome, Edge, Brave**: unzip `ytdlpd-chrome.zip` into a folder you keep, open `chrome://extensions` (`edge://extensions` in Edge), turn on **Developer mode** and choose **Load unpacked** with that folder. Dragging `ytdlpd-chrome.crx` onto the page also works where the browser allows it; most builds refuse a `.crx` from outside their store.
 
 **Firefox**: the `.xpi` is not signed by Mozilla, so release Firefox loads it only until the next restart (`about:debugging`, **This Firefox**, **Load Temporary Add-on**). Firefox Developer Edition and Nightly install it for good once `xpinstall.signatures.required` is off in `about:config`. Then allow the add-on to access all websites in its permissions, or the button cannot appear.
