@@ -1,16 +1,10 @@
 //! The setup exe's icon, version and manifest.
-use std::env;
-use std::path::PathBuf;
-
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
-    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
-        return;
-    }
     #[cfg(windows)]
-    {
-        let icon = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("cargo names the crate"))
-            .join("../../assets/windows/ytdlpd.ico");
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        let root = std::env::var("CARGO_MANIFEST_DIR").expect("cargo names the crate");
+        let icon = std::path::Path::new(&root).join("../../assets/windows/ytdlpd.ico");
         println!("cargo:rerun-if-changed={}", icon.display());
         // without asInvoker Windows takes a program named "setup" for one that needs an
         // administrator
