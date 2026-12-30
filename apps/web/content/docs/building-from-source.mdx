@@ -62,12 +62,13 @@ Pushing a `v*` tag builds all installers in GitHub Actions and publishes them wi
 
 ## This website
 
-The site lives in `apps/web` (Fumadocs on Next.js, static export).
+The site lives in `apps/web` (TanStack Start and Fumadocs, prerendered to static files; bun is the only runtime).
 
 ```sh
 bun run web:dev      # local preview
 bun run web:stats    # refresh data/stats.json from GitHub (GITHUB_TOKEN optional)
-bun run web:build    # static site in apps/web/out
+bun run web:build    # static site in apps/web/dist/client
+bun run --filter @ytdlpd/web serve   # serve that build like GitHub Pages does
 ```
 
 `BASE_PATH` sets the URL prefix (default `/` plus the repository name, empty for a site at the domain root); `SITE_REPO` (`owner/name`) sets the repository for links, downloads and stats, both in `apps/web/site.config.mjs`.

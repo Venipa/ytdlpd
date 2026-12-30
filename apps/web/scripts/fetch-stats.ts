@@ -1,7 +1,6 @@
 // Fetches GitHub repo and release stats at build time into data/stats.json.
 // The page reads only that JSON; no API calls at runtime.
 // Usage: bun scripts/fetch-stats.ts  (env: GITHUB_TOKEN optional; SITE_REPO, see site.config.mjs)
-import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { minMajor, repo } from '../site.config.mjs';
 
@@ -83,7 +82,7 @@ async function main() {
     latest,
     total_downloads: published.flatMap((r) => r.assets).filter((a) => isInstaller(a.name)).reduce((n, a) => n + a.download_count, 0),
   };
-  writeFileSync(out, JSON.stringify(stats, null, 2) + '\n');
+  await Bun.write(out, JSON.stringify(stats, null, 2) + '\n');
   console.log(`stats: ${repo}, ${stats.stars ?? 'no'} stars, latest ${latest?.tag ?? 'none'}, ${stats.total_downloads} downloads`);
 }
 

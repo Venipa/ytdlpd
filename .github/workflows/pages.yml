@@ -26,7 +26,6 @@ env:
   BASE_PATH: ""
   # absolute origin for Open Graph image and links
   SITE_URL: https://ytdlp.venipa.net
-  NEXT_TELEMETRY_DISABLED: 1
 
 jobs:
   build:
@@ -45,7 +44,7 @@ jobs:
       - run: bun run web:build
       - uses: actions/upload-pages-artifact@v5
         with:
-          path: apps/web/out
+          path: apps/web/dist/client
 
   deploy:
     needs: build

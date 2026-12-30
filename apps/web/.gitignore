@@ -6,21 +6,16 @@
 
 # test & build
 /coverage
-/.next/
-/out/
-/build
+/dist/
+/.tanstack/
+/public/og.png
+/public/og/
 *.tsbuildinfo
 
 # misc
 .DS_Store
 *.pem
-/.pnp
-.pnp.js
 npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
 
 # others
 .env*.local
-.vercel
-next-env.d.ts

@@ -3,30 +3,35 @@
   "private": true,
   "license": "GPL-3.0-or-later",
   "scripts": {
-    "dev": "next dev",
-    "build": "next build && bun scripts/flatten-segments.ts",
+    "dev": "bun --bun vite dev",
+    "build": "bun --bun vite build && bun scripts/static-404.ts",
     "stats": "bun scripts/fetch-stats.ts",
-    "serve": "serve out",
-    "types:check": "next typegen && tsc --noEmit"
+    "serve": "bun scripts/serve.ts",
+    "types:check": "bun --bun tsc --noEmit",
+    "test": "bun test"
   },
   "dependencies": {
+    "@tanstack/react-router": "^1.170.46",
+    "@tanstack/react-start": "^1.170.0",
+    "@tanstack/start-static-server-functions": "^1.167.44",
+    "@vercel/og": "^0.11.1",
     "fumadocs-core": "16.19.7",
     "fumadocs-mdx": "15.6.4",
     "fumadocs-ui": "npm:@fumadocs/base-ui@16.19.7",
-    "next": "16.4.6",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
-    "@tailwindcss/postcss": "^4.3.5",
+    "@tailwindcss/vite": "^4.3.5",
     "@types/bun": "^1.4.5",
     "@types/mdx": "^2.0.14",
-    "@types/node": "^26.6.6",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
-    "postcss": "^8.5.32",
-    "serve": "^14.2.7",
+    "@vitejs/plugin-react": "^6.3.1",
+    "image-size": "^2.0.2",
     "tailwindcss": "^4.3.5",
-    "typescript": "^7.0.2"
-  }
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1"
+  },
+  "type": "module"
 }
