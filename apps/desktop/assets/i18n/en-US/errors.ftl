@@ -18,3 +18,5 @@ err-permission = Can't write to this folder. Pick another one in Settings.
 err-cookies-locked = Couldn't read the browser's cookies. Close the browser, or use a cookies file.
 err-cancelled = Cancelled.
 err-unknown = Something went wrong. See the log.
+# the portable copy, in a message box before the window opens
+err-portable-folder = ytdlpd cannot write to its folder, { $folder }. Move the folder to a place where you can save files, then start ytdlpd again.

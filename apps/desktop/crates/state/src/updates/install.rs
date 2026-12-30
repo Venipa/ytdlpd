@@ -96,14 +96,19 @@ fn beside(path: &Path, name: &str) -> PathBuf {
 
 #[cfg(windows)]
 fn detect() -> Install {
-    let Ok(exe) = std::env::current_exe() else {
-        return Install::Managed;
-    };
+    match std::env::current_exe() {
+        // the fixture server (YTDLPD_UPDATES_API) lets a dev build walk the real install path
+        Ok(exe) => windows_install(exe, std::env::var_os(super::API_ENV).is_some()),
+        Err(_) => Install::Managed,
+    }
+}
+
+#[cfg(windows)]
+fn windows_install(exe: PathBuf, fixtures: bool) -> Install {
     let installed = exe
         .parent()
         .is_some_and(|d| d.join("unins000.exe").exists());
-    // the fixture server (YTDLPD_UPDATES_API) lets a dev build walk the real install path
-    match installed || std::env::var_os(super::API_ENV).is_some() {
+    match installed || fixtures {
         true => Install::Setup(exe),
         false => Install::Managed,
     }
@@ -254,5 +259,15 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         assert!(writable(dir.path()));
         assert!(!writable(&dir.path().join("missing")));
+    }
+
+    #[test]
+    fn a_portable_copy_only_links_to_releases() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("ytdlpd.exe");
+        std::fs::write(dir.path().join("portable.txt"), "").unwrap();
+        assert_eq!(windows_install(exe.clone(), false), Install::Managed);
+        std::fs::write(dir.path().join("unins000.exe"), "").unwrap();
+        assert_eq!(windows_install(exe.clone(), false), Install::Setup(exe));
     }
 }

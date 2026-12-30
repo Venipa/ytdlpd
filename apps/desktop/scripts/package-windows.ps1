@@ -1,4 +1,4 @@
-# Builds the Windows installer: release exe + shipped python runtime -> Inno Setup.
+# Builds the Windows portable zip and installer: release exe + shipped python runtime -> zip, Inno Setup.
 # Usage: pwsh scripts/package-windows.ps1 [-Arch x64|arm64] [-Out <dir>] [-Iscc <path>] [-SkipBuild]
 # Needs: rustup, bun, Inno Setup 6 (ISCC.exe on PATH or in %LOCALAPPDATA%\Programs\Inno Setup 6 / Program Files).
 param(
@@ -12,6 +12,8 @@ $desktop = Split-Path $PSScriptRoot -Parent
 $repo = Split-Path (Split-Path $desktop -Parent) -Parent
 $triple = if ($Arch -eq 'arm64') { 'aarch64-pc-windows-msvc' } else { 'x86_64-pc-windows-msvc' }
 if (-not $Out) { $Out = Join-Path $desktop "dist" }
+# .NET's zip calls resolve a relative path against the process folder, not this one
+$Out = (New-Item -ItemType Directory -Force $Out).FullName
 $stage = Join-Path $Out "stage-windows-$Arch"
 $version = ((Select-String -Path (Join-Path $desktop 'Cargo.toml') -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value)
 
@@ -42,6 +44,27 @@ Copy-Item (Join-Path $repo 'THIRD-PARTY.md'), (Join-Path $repo 'LICENSE') $stage
 # the release exe is a GUI-subsystem app, so `&` may not wait for it: wait explicitly for the exit code
 $selftest = Start-Process -FilePath (Join-Path $stage 'ytdlpd.exe') -ArgumentList '--self-test' -NoNewWindow -Wait -PassThru
 if ($selftest.ExitCode -ne 0) { throw "self-test of the staged tree failed (exit $($selftest.ExitCode))" }
+
+# portable: a copy of the stage plus the marker that keeps all data beside the exe. Never the stage
+# itself: the marker must not reach the installer
+$portable = Join-Path $Out "portable-windows-$Arch"
+if (Test-Path $portable) { Remove-Item $portable -Recurse -Force }
+$top = Join-Path $portable "ytdlpd-$version"
+New-Item -ItemType Directory -Force $portable | Out-Null
+Copy-Item $stage $top -Recurse
+Set-Content (Join-Path $top 'portable.txt') 'Because of this file, ytdlpd keeps its settings, history, tools, cookies and logs in the data folder beside ytdlpd.exe.'
+$zip = Join-Path $Out "ytdlpd-$version-windows-$Arch-portable.zip"
+if (Test-Path $zip) { Remove-Item $zip -Force }
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+[IO.Compression.ZipFile]::CreateFromDirectory($portable, $zip)
+Remove-Item $portable -Recurse -Force
+# what people unpack must run too
+$check = Join-Path ([IO.Path]::GetTempPath()) "ytdlpd-portable-check-$PID"
+[IO.Compression.ZipFile]::ExtractToDirectory($zip, $check)
+$selftest = Start-Process -FilePath (Join-Path $check "ytdlpd-$version\ytdlpd.exe") -ArgumentList '--self-test' -NoNewWindow -Wait -PassThru
+Remove-Item $check -Recurse -Force
+if ($selftest.ExitCode -ne 0) { throw "self-test of the unpacked zip failed (exit $($selftest.ExitCode))" }
+Write-Host "portable: $zip"
 
 if (-not $Iscc) {
   $Iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source

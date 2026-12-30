@@ -4,7 +4,7 @@
 mod paths;
 mod repo;
 
-pub use paths::{Paths, app_dir_name};
+pub use paths::{Paths, app_dir_name, portable_data};
 pub use repo::*;
 
 use anyhow::{Context, Result};

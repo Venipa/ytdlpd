@@ -9,6 +9,15 @@ pub fn app_dir_name() -> &'static str {
     }
 }
 
+/// Where a portable copy keeps everything: <exe folder>/data when a file portable.txt lies
+/// beside the exe.
+pub fn portable_data(exe_dir: &Path) -> Option<PathBuf> {
+    exe_dir
+        .join("portable.txt")
+        .is_file()
+        .then(|| exe_dir.join("data"))
+}
+
 /// Resolved application directories.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Paths {
@@ -68,11 +77,50 @@ impl Paths {
             .chain([&self.logs()])
             .try_for_each(std::fs::create_dir_all)
     }
+    /// Creates all directories and proves a file can be written in each: an existing folder
+    /// passes creation even when nothing can be written into it.
+    pub fn probe(&self) -> std::io::Result<()> {
+        self.ensure()?;
+        [&self.config, &self.data, &self.cache, &self.logs()]
+            .into_iter()
+            .try_for_each(|folder| {
+                let file = folder.join(format!(".write-{}", std::process::id()));
+                std::fs::File::create(&file)?;
+                std::fs::remove_file(&file)
+            })
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn portable_only_with_the_marker_file() {
+        let exe = tempfile::tempdir().unwrap();
+        assert_eq!(portable_data(exe.path()), None);
+        std::fs::create_dir(exe.path().join("portable.txt")).unwrap();
+        assert_eq!(portable_data(exe.path()), None);
+        std::fs::remove_dir(exe.path().join("portable.txt")).unwrap();
+        std::fs::write(exe.path().join("portable.txt"), "").unwrap();
+        assert_eq!(portable_data(exe.path()), Some(exe.path().join("data")));
+    }
+
+    #[test]
+    fn probe_writes_or_says_it_cannot() {
+        let dir = tempfile::tempdir().unwrap();
+        let good = Paths::resolve(Some(&dir.path().join("data")));
+        good.probe().unwrap();
+        assert!(good.logs().is_dir());
+        assert_eq!(std::fs::read_dir(&good.config).unwrap().count(), 0);
+        // a file where the folder has to be: nothing can be written there
+        std::fs::write(dir.path().join("taken"), "").unwrap();
+        assert!(
+            Paths::resolve(Some(&dir.path().join("taken")))
+                .probe()
+                .is_err()
+        );
+    }
 
     #[test]
     fn override_and_default() {

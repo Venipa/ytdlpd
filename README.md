@@ -52,13 +52,16 @@ ytdlpd replaces the earlier Electron app (the v0.x releases in this repository).
 
 ## Install
 
-Grab the installer for your system from the [latest release](https://github.com/Venipa/ytdlp-gui/releases/latest):
+Grab the file for your system from the [latest release](https://github.com/Venipa/ytdlp-gui/releases/latest):
 
 | System | File |
 |---|---|
 | Windows 10/11 (x64) | `ytdlpd-<version>-windows-x64-setup.exe` |
+| Windows, portable | `ytdlpd-<version>-windows-x64-portable.zip` |
 | macOS 13+ (Apple silicon / Intel) | `ytdlpd-<version>-macos-arm64.dmg` / `-macos-x64.dmg` |
 | Linux (x64 / arm64) | `ytdlpd-<version>-linux-x64.AppImage` / `-linux-arm64.AppImage` |
+
+The portable zip runs without installing: unzip it into a folder you can write to and run `ytdlpd.exe`. Settings, history, tools and logs stay in the `data` folder beside it.
 
 On first start the app fetches ffmpeg and a JavaScript runtime, then it is ready.
 

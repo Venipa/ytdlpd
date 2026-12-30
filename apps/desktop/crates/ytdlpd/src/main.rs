@@ -6,6 +6,7 @@ mod assets;
 mod browser;
 mod http;
 mod platform;
+mod portable;
 mod selftest;
 
 use std::path::PathBuf;
@@ -150,7 +151,13 @@ fn main() -> ExitCode {
     if let Some(code) = apply::dispatch() {
         return code;
     }
-    let args = Args::parse();
+    let mut args = Args::parse();
+    if args.data_dir.is_none() {
+        args.data_dir = match portable::enter() {
+            Ok(dir) => dir,
+            Err(()) => return ExitCode::FAILURE,
+        };
+    }
     // single instance: a second launch forwards its links to the running app and exits
     let Some(platform) = platform::start(
         &args.launch,

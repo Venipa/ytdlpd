@@ -24,7 +24,7 @@ Debug builds use `ytdlpd.dev`, release builds `ytdlpd` as the folder name.
 | database, tools, logs (`logs/`) | `%LOCALAPPDATA%\ytdlpd.dev` | `~/Library/Application Support/ytdlpd.dev` | `~/.local/share/ytdlpd.dev` |
 | cache | `%LOCALAPPDATA%\ytdlpd.dev\cache` | `~/Library/Caches/ytdlpd.dev` | `~/.cache/ytdlpd.dev` |
 
-`--data-dir <dir>` puts everything under `<dir>/{config,data,cache}` (separate instance, no deep-link registration). Log level: `RUST_LOG=ytdlpd=debug,engine=debug bun run dev`.
+`--data-dir <dir>` puts everything under `<dir>/{config,data,cache}` (separate instance, no deep-link registration). A file `portable.txt` beside the exe does the same with `<exe folder>/data`; `--data-dir` wins over it. Log level: `RUST_LOG=ytdlpd=debug,engine=debug bun run dev`.
 
 ## Demo scenes and self-test
 ```
@@ -43,8 +43,8 @@ cargo run -p ytdlpd -- --frame-stats           # frame time log
 
 ## Local release builds
 From the repo root (output in `apps/desktop/dist/`):
-- Windows x64: `bun run release:win` builds the release exe, stages it with the Python runtime, runs `--self-test` on the staged tree and writes `ytdlpd-<version>-windows-x64-setup.exe`. Needs Inno Setup 6 (`winget install JRSoftware.InnoSetup`). On the dev box set `CARGO_TARGET_DIR`, `TMP` and `TEMP` to a non-C: drive first.
+- Windows x64: `bun run release:win` builds the release exe, stages it with the Python runtime, runs `--self-test` on the staged tree and writes `ytdlpd-<version>-windows-x64-portable.zip` (self-tested again after unpacking) and `ytdlpd-<version>-windows-x64-setup.exe`. Needs Inno Setup 6 (`winget install JRSoftware.InnoSetup`). On the dev box set `CARGO_TARGET_DIR`, `TMP` and `TEMP` to a non-C: drive first.
 - macOS arm64 (run on an Apple Silicon Mac): `bun run release:mac` builds `ytdlpd.app` and `ytdlpd-<version>-macos-arm64.dmg`, ad-hoc signed, and runs `--self-test`. Needs Xcode (command line tools) and bun. Set `CODESIGN_IDENTITY` / `NOTARY_PROFILE` for a signed, notarised build.
 
 ## Packaging
-Per OS, producing the installer in `apps/desktop/dist/`: `pwsh scripts/package-windows.ps1` (needs Inno Setup 6), `bash scripts/package-macos.sh` (`.app` + dmg, ad-hoc signed; set `CODESIGN_IDENTITY` and `NOTARY_PROFILE` to ship), `bash scripts/package-linux.sh` (AppImage). A `v*` tag builds all six in `.github/workflows/release.yml`. Third-party licenses: `THIRD-PARTY.md` (regenerate with `python scripts/gen-third-party.py`).
+Per OS, producing the installer (on Windows also the portable zip) in `apps/desktop/dist/`: `pwsh scripts/package-windows.ps1` (needs Inno Setup 6), `bash scripts/package-macos.sh` (`.app` + dmg, ad-hoc signed; set `CODESIGN_IDENTITY` and `NOTARY_PROFILE` to ship), `bash scripts/package-linux.sh` (AppImage). A `v*` tag builds them all in `.github/workflows/release.yml`. Third-party licenses: `THIRD-PARTY.md` (regenerate with `python scripts/gen-third-party.py`).

@@ -1,4 +1,5 @@
-//! Registers the `ytdlpd://` scheme. Windows: HKCU entries written at run time (portable builds).
+//! Registers the `ytdlpd://` scheme. Windows: HKCU entries written at run time (not by the
+//! portable copy, which has its data folder beside the exe).
 //! macOS: `CFBundleURLTypes` in Info.plist, written by packaging. Linux: a `.desktop` file with
 //! `x-scheme-handler/ytdlpd`, shipped by packages and written here for AppImage and portable use.
 use std::path::Path;
