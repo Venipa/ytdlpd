@@ -1,13 +1,18 @@
-## 1.2.0 - Unreleased
+## 1.2.0 - 2026-12-31
 
 ### New
 
 - Download videos that need your sign-in, straight from the browser extension. The cookies are used once and then forgotten.
 - Portable version for Windows: unzip it, run it, everything stays in one folder.
+- New installer for Windows: choose who it is for, the folder and a desktop icon. It updates the copy you have.
+- Removing the app on Windows can delete your settings, history and cookies too, if you tick the box.
+- The macOS download opens with a picture that shows where to drag the app.
 
 ### Fixed
 
 - Info files written by yt-dlp no longer contain cookies.
+- A crafted link can no longer start the app's updater or load code from another folder.
+- On X, the browser extension offers the download on videos instead of pictures, also in the timeline.
 - The browser extension has the same version number as the app. It always said 0.1.0 before.
 
 ## 1.1.1 - 2026-12-30
