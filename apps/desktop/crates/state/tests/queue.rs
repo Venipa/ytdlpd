@@ -89,8 +89,9 @@ impl Rig {
     }
     fn enqueue(&self, cx: &mut TestAppContext, url: &str) -> DownloadId {
         let before = self.downloads.read_with(cx, |d, _| d.rows().len());
-        self.downloads
-            .update(cx, |d, cx| d.enqueue(spec(url), None, None, cx).detach());
+        self.downloads.update(cx, |d, cx| {
+            d.enqueue(spec(url), None, None, None, cx).detach()
+        });
         settle(cx, "enqueue", |cx| {
             self.downloads
                 .read_with(cx, |d, _| d.rows().len() == before + 1)

@@ -1,6 +1,7 @@
 //! Adding a download without the Downloads screen: the browser extension and the screen's
 //! Download button share one path, so a site rule or a duplicate means the same in both.
 use std::fmt;
+use std::sync::Arc;
 
 use domain::{DownloadId, DownloadStatus, Preset, VideoQuality};
 use gpui::{App, Task};
@@ -66,20 +67,24 @@ impl AppState {
         playlist_index: Option<u32>,
         probe: Option<&domain::ProbeResult>,
         label: Option<String>,
+        once: Option<Arc<str>>,
         cx: &mut App,
     ) -> Task<anyhow::Result<DownloadId>> {
         let spec = self.job_spec(url, preset, format_spec, playlist_index, cx);
         self.downloads
-            .update(cx, |d, cx| d.enqueue(spec, probe, label, cx))
+            .update(cx, |d, cx| d.enqueue(spec, probe, label, once, cx))
     }
 
     /// Queues `url` now, with `preset` or [`Self::default_preset`]. A link that already has a row
     /// that is not failed or cancelled adds nothing and resolves with that row and `true`.
     /// Refuses with `Busy` until the list has loaded.
+    ///
+    /// `once` are the browser's cookies for this link; a row that has not ended takes them over.
     pub fn add_direct(
         &self,
         url: String,
         preset: Option<Preset>,
+        once: Option<Arc<str>>,
         cx: &mut App,
     ) -> Task<Result<(Option<DownloadId>, bool), AddDirectError>> {
         let downloads = self.downloads.read(cx);
@@ -89,14 +94,18 @@ impl AppState {
         let same = downloads.rows().iter().find(|r| {
             r.url == url && !matches!(r.status, DownloadStatus::Failed | DownloadStatus::Cancelled)
         });
-        if let Some(row) = same {
-            return Task::ready(Ok((Some(row.id), true)));
+        if let Some(row) = same.map(|row| row.id) {
+            if let Some(once) = once {
+                self.downloads.update(cx, |d, _| d.set_once(row, once));
+            }
+            return Task::ready(Ok((Some(row), true)));
         }
         if !cx.default_global::<Inflight>().0.insert(url.clone()) {
             return Task::ready(Ok((None, true)));
         }
         let preset = preset.unwrap_or_else(|| self.default_preset(&url, cx));
-        let queued = self.enqueue_job(&url, preset, "", None, None, Some(preset_label(preset)), cx);
+        let label = Some(preset_label(preset));
+        let queued = self.enqueue_job(&url, preset, "", None, None, label, once, cx);
         cx.spawn(async move |cx| {
             let stored = queued.await;
             // the row is in the list by now, so the list takes over the duplicate check

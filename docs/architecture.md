@@ -4,6 +4,7 @@
 ```
 ytdlpd (bin) -> views -> state -> {engine, tools, storage, domain}
 ytdlpd, views, state -> {ui, router, input, i18n, icons}
+ytdlpd, views, state -> bridge -> cli
 router, input -> ui -> {i18n, icons} -> gpui
 cli <- ytdlpd (args + wire)
 domain: no deps on anything below; engine, tools, storage, state depend on domain
@@ -12,6 +13,7 @@ engine, tools, storage, domain: no gpui, no ui (headless, unit-testable)
 | Crate | Responsibility |
 |---|---|
 | `ytdlpd` | main, window and titlebar frame, actions, assets and fonts, http shim (reqwest to gpui HttpClient for thumbnails, from maple), tray (tray-icon win/mac, ksni linux), single instance (interprocess), deep link, notifications, logging, flags (`--data-dir`, `--window-size`, `--demo`, `--self-test`, `--frame-stats`, `--engine-worker`), build.rs runtime copy. Feature `real-engine` (default on) |
+| `bridge` | the localhost WebSocket of the browser extension: pairing, sign-in, `check` and `add`, opening sealed cookies, `write_private` for files with secrets; no gpui |
 | `cli` | clap args (`add <url>...`, `--minimized`), wire protocol to the running instance (port of maple `cli/wire.rs`) |
 | `views` | root (Destination match), Workspace shell, title-bar nav, screens (welcome, downloads, logs, settings/*), shared (confirm dialog, menus, row cells) |
 | `state` | gpui entities: `App` global; `AppSettings` (settings.json + notify hot reload); `Downloads` (queue, scheduler, lifecycle, persistence); `Probes`; `Tools`; `Logs`; `Clipboard`; `Toasts`; `Io` (copied from maple: 4 workers, 8 blocking); `fake` (`FakeBackend`) |
@@ -253,6 +255,13 @@ Located in the config dir; `notify` watcher with debounced save; invalid JSON ke
 | `detail_panel_width` | `360` |
 | `update_channel` / `update_mode` | `"stable"` / `"automatic"` (`beta`; `manual`), see section 16 |
 
+### Browser extension and one-time cookies
+`bridge` serves JSON text frames (protocol v1, frames up to 64 KiB) on the first free port of 127.0.0.1:47821-47830 (debug 48821-48830), for the extension's Origin only. Pairing with the 8-digit code gives a token (only its SHA-256 is stored) and `key`, base64 of 32 random bytes, sent once. `add` may carry `cookies`: base64 of nonce(12) + AES-256-GCM ciphertext and tag under that key, with the frame's own `url` string as associated data; the plaintext is Netscape cookie lines. The extension has no proof that the program on the port is ytdlpd, hence the seal. A seal that does not open, or a pairing without a key, adds the download without cookies.
+
+`extension.json` holds the keys, so it is written with `bridge::write_private`; where that fails it is written without them. A sign-in alone rewrites it at most once an hour.
+
+The opened cookies live in memory only: `Downloads::once` per download, `Probes::once` per link of the card. They are the first cookie set of a run or lookup (`domain::cookies::select`), so they win over the sets for their site. Pause, resume and automatic retries keep them; a finished, failed, cancelled or deleted download drops them. The only file is the run file (`cookies/run/`), one per run, held until the worker has exited (its events end) or the lookup has returned. At quit an `on_app_quit` handler stops the workers, waits up to 150 ms (gpui gives 200), removes the run files and lets no new one be written; a killed app leaves them until the next start.
+
 ## 13. Data directories
 Dev builds use `ytdlpd.dev`. Never literal paths: `storage::app_dir_name()`.
 | Kind | Windows | macOS | Linux |
@@ -266,7 +275,7 @@ Dev builds use `ytdlpd.dev`. Never literal paths: `storage::app_dir_name()`.
 `log` + `env_logger` (as maple), subsystem-prefixed lines; app log `logs/ytdlpd.log` rotated 5 x 2 MB; `RUST_LOG=ytdlpd=debug,engine=trace`. yt-dlp lines are forwarded through the engine logger with the job id into `download_logs`. Startup logs `startup: first_frame ms=...` and Python init timing.
 
 ## 15. Security (D-018, D-031)
-- Cookies are secrets: cookie files are copied to `data/cookies/` with a restricted ACL (`icacls /inheritance:r` plus the user on Windows, mode 0600 on unix), never stored in settings.json, never logged. Log lines of yt-dlp and the programs it starts end at the first cookie or `Authorization` value before they reach `download_logs` or the log file (`engine::runtime::hide_secrets`, tested). URL query values (`token`, `key`, `sig`) are not removed.
+- Cookies are secrets: cookie files are copied to `data/cookies/` with a restricted ACL (`icacls /inheritance:r` plus the user on Windows, mode 0600 on unix, set before the text is written), never stored in settings.json, never logged. Cookies from the browser extension are held in memory and never stored (see Browser extension). Log lines of yt-dlp and the programs it starts end at the first cookie or `Authorization` value before they reach `download_logs` or the log file (`engine::runtime::hide_secrets`, tested). URL query values (`token`, `key`, `sig`) are not removed.
 - Chrome on Windows: app-bound encryption breaks Chrome cookie extraction since Chrome 127; the UI recommends Firefox or a cookies file (copy rule in design.md). Cookies from a running browser may be locked: `cookies_locked`.
 - Archive hardening: reject entries with `..` or absolute paths (zip-slip), reject unpacked size beyond the declared entry sizes, extract to a temp dir first.
 - Checksums fail closed: on mismatch delete the temp file, show expected and actual prefixes, never retry silently more than once, never fall back to an unverified binary; when the checksum file is missing (for example BtbN `latest` being republished) fail with a Try again button.

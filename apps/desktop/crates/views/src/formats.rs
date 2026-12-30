@@ -194,7 +194,8 @@ impl Downloads {
         if spec.is_empty() {
             return;
         }
-        self.enqueue(&p.url, Preset::Custom, &spec, None, Some(&p), cx);
+        let once = self.once(&p.url, cx);
+        self.enqueue(&p.url, Preset::Custom, &spec, None, Some(&p), once, cx);
         toast(cx, Kind::Success, t!("dl-toast-added-one"), None);
         self.intake.update(cx, |input, cx| input.set_text("", cx));
         self.clear_card(cx);

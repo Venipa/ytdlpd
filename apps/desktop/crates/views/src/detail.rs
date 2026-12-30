@@ -181,7 +181,14 @@ impl Downloads {
         // which set gave which domains when the download last started
         let cookies = self.app.downloads.read(cx).cookies_used(id).map(|used| {
             used.iter()
-                .map(|(set, domains)| format!("{set}: {}", domains.join(", ")))
+                .map(|(set, domains)| {
+                    // the browser's one-time cookies are listed without a set name
+                    let set = match set.is_empty() {
+                        true => t!("dl-cookies-once"),
+                        false => SharedString::from(set.clone()),
+                    };
+                    format!("{set}: {}", domains.join(", "))
+                })
                 .collect::<Vec<_>>()
                 .join("; ")
         });

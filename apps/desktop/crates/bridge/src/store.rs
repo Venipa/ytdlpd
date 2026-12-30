@@ -1,5 +1,4 @@
 //! `extension.json`: paired devices (token hash + pinned Origin), one file per data dir.
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result};
@@ -21,7 +20,7 @@ fn set_aside(path: &Path, why: &str) {
 }
 
 /// A paired browser.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stored {
     /// Lowercase hex SHA-256 of the token.
     pub hash: String,
@@ -33,6 +32,20 @@ pub struct Stored {
     pub created: i64,
     /// Unix seconds.
     pub last_seen: i64,
+    /// Base64 key the browser seals its cookies with. Absent for older pairings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+}
+
+impl std::fmt::Debug for Stored {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // the key stays out on purpose
+        f.debug_struct("Stored")
+            .field("name", &self.name)
+            .field("origin", &self.origin)
+            .field("key", &self.key.as_ref().map(|_| "[hidden]"))
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -44,6 +57,11 @@ struct File {
 pub(crate) struct Store {
     path: PathBuf,
     pub(crate) devices: Vec<Stored>,
+    /// Unix seconds of the last write.
+    pub(crate) saved: i64,
+    /// `write_private`, replaced by the test of its failure.
+    pub(crate) write: fn(&Path, &str) -> std::io::Result<()>,
+    warned: bool,
 }
 
 /// Hex SHA-256 of a token.
@@ -79,37 +97,34 @@ impl Store {
                 vec![]
             }
         };
-        Self { path, devices }
-    }
-
-    /// Writes the file (temp + rename; 0600 on unix; on Windows the data dir's ACLs apply).
-    pub(crate) fn save(&self) -> Result<()> {
-        let json = serde_json::to_vec_pretty(&File {
-            devices: self.devices.clone(),
-        })?;
-        if let Some(dir) = self.path.parent() {
-            std::fs::create_dir_all(dir).context("cannot create the data folder")?;
+        Self {
+            path,
+            devices,
+            saved: 0,
+            write: crate::write_private,
+            warned: false,
         }
-        let tmp = self.path.with_extension("json.tmp");
-        let mut f = open_private(&tmp).context("cannot write extension.json")?;
-        f.write_all(&json).context("cannot write extension.json")?;
-        f.sync_all().ok();
-        std::fs::rename(&tmp, &self.path).context("cannot replace extension.json")
     }
-}
 
-#[cfg(unix)]
-fn open_private(p: &Path) -> std::io::Result<std::fs::File> {
-    use std::os::unix::fs::OpenOptionsExt as _;
-    std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(p)
-}
-
-#[cfg(not(unix))]
-fn open_private(p: &Path) -> std::io::Result<std::fs::File> {
-    std::fs::File::create(p)
+    /// Writes the file (temp + rename), readable by the owner only: it holds the pairing keys.
+    /// Where it cannot be made private, it is written without them.
+    pub(crate) fn save(&mut self) -> Result<()> {
+        let mut file = File {
+            devices: self.devices.clone(),
+        };
+        let tmp = self.path.with_extension("json.tmp");
+        if let Err(error) = (self.write)(&tmp, &serde_json::to_string_pretty(&file)?) {
+            if !std::mem::replace(&mut self.warned, true) {
+                log::warn!(
+                    "bridge: cannot make extension.json private, pairing keys are not saved: {error}"
+                );
+            }
+            file.devices.iter_mut().for_each(|d| d.key = None);
+            std::fs::write(&tmp, serde_json::to_string_pretty(&file)?)
+                .context("cannot write extension.json")?;
+        }
+        std::fs::rename(&tmp, &self.path).context("cannot replace extension.json")?;
+        self.saved = now();
+        Ok(())
+    }
 }

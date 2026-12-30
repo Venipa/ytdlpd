@@ -188,6 +188,10 @@ pub fn fake_probe(url: &str) -> Result<ProbeResult, EngineError> {
         thumbnail_url: None,
         ..Default::default()
     };
+    // a short link whose page has another address
+    if url.contains("short") {
+        r.webpage_url = Some(format!("{url}&full=1"));
+    }
     if url.contains("playlist") {
         r.title = Some("Demo playlist".into());
         r.entries = Some(

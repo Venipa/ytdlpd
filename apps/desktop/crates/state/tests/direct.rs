@@ -34,7 +34,7 @@ fn add_direct_rules(cx: &mut TestAppContext) {
     let url = "https://a.example/watch?v=1".to_string();
 
     // the list has not loaded yet
-    let early = cx.update(|cx| app.add_direct(url.clone(), None, cx));
+    let early = cx.update(|cx| app.add_direct(url.clone(), None, None, cx));
     if !cx.update(|cx| app.downloads.read(cx).loaded()) {
         cx.run_until_parked();
         assert!(matches!(
@@ -80,10 +80,10 @@ fn add_direct_rules(cx: &mut TestAppContext) {
     });
 
     // queues once, then reports the duplicate with the same id
-    let first = cx.update(|cx| app.add_direct(url.clone(), None, cx));
+    let first = cx.update(|cx| app.add_direct(url.clone(), None, None, cx));
     let (id, dup) = cx.foreground_executor().block_test(first).unwrap();
     assert!(id.is_some() && !dup);
-    let second = cx.update(|cx| app.add_direct(url.clone(), None, cx));
+    let second = cx.update(|cx| app.add_direct(url.clone(), None, None, cx));
     assert_eq!(
         cx.foreground_executor().block_test(second).unwrap(),
         (id, true)
@@ -102,8 +102,8 @@ fn add_direct_rules(cx: &mut TestAppContext) {
     let other = "https://a.example/watch?v=2".to_string();
     let (x, y) = cx.update(|cx| {
         (
-            app.add_direct(other.clone(), None, cx),
-            app.add_direct(other.clone(), None, cx),
+            app.add_direct(other.clone(), None, None, cx),
+            app.add_direct(other.clone(), None, None, cx),
         )
     });
     let (rx, ry) = (
@@ -111,8 +111,15 @@ fn add_direct_rules(cx: &mut TestAppContext) {
         cx.foreground_executor().block_test(y).unwrap(),
     );
     assert_eq!((rx.1, ry.1), (false, true));
-    let again = cx.update(|cx| app.add_direct(other, None, cx));
+    let again = cx.update(|cx| app.add_direct(other, None, None, cx));
     assert!(cx.foreground_executor().block_test(again).unwrap().1);
+
+    // a second click on a row that has not ended hands it the newer cookies
+    assert!(!cx.update(|cx| app.downloads.read(cx).has_once(id.unwrap())));
+    let cookies: Arc<str> = ".a.example\tTRUE\t/\tTRUE\t0\tSID\tx\n".into();
+    let click = cx.update(|cx| app.add_direct(url.clone(), None, Some(cookies), cx));
+    assert!(cx.foreground_executor().block_test(click).unwrap().1);
+    assert!(cx.update(|cx| app.downloads.read(cx).has_once(id.unwrap())));
 
     // a cancelled row does not count: the click retries as a new row
     app.downloads.update(cx, |d, cx| d.cancel(id.unwrap(), cx));
@@ -120,7 +127,7 @@ fn add_direct_rules(cx: &mut TestAppContext) {
         cx.update(|cx| app.downloads.read(cx).get(id.unwrap()).unwrap().status)
             == DownloadStatus::Cancelled
     });
-    let third = cx.update(|cx| app.add_direct(url, None, cx));
+    let third = cx.update(|cx| app.add_direct(url, None, None, cx));
     let (id3, dup3) = cx.foreground_executor().block_test(third).unwrap();
     assert!(!dup3 && id3 != id);
 }

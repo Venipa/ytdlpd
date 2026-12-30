@@ -15,6 +15,7 @@ cli.workspace = true
 futures.workspace = true
 getrandom.workspace = true
 log.workspace = true
+ring.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

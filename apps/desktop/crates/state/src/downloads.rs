@@ -11,6 +11,7 @@ use domain::{
     transition,
 };
 use futures::StreamExt as _;
+use futures::channel::{mpsc, oneshot};
 use gpui::{Context, Entity, EventEmitter, Task};
 use storage::NewDownload;
 
@@ -21,6 +22,8 @@ use crate::{Logs, Store};
 
 /// Redraw tick while jobs run.
 const TICK: Duration = Duration::from_millis(250);
+/// The longest a quit waits for the workers to exit; gpui gives quit handlers 200 ms.
+const QUIT_WAIT: Duration = Duration::from_millis(150);
 /// Progress is persisted at most this often (phase changes are written at once).
 const PROGRESS_WRITE_MS: i64 = 5000;
 
@@ -46,7 +49,7 @@ struct Job {
     handle: Option<JobHandle>,
     path: Option<String>,
     last_write: i64,
-    /// The runner; dropping it stops event handling (and removes its cookie file).
+    /// The runner; dropping it stops event handling.
     _task: Task<()>,
 }
 
@@ -83,6 +86,12 @@ pub struct Downloads {
     /// Which cookies each download started with (detail panel).
     // shortcut: kept in memory only, so it is empty after a restart; persist with the row if missed
     cookies_used: HashMap<DownloadId, Used>,
+    /// Cookies the browser sent for one download: in memory only, gone when it ends.
+    once: HashMap<DownloadId, Arc<str>>,
+    /// Numbers the run files, so a new run never shares one with the run it replaces.
+    runs: u64,
+    /// Every worker that may still be running; the receiver resolves when it has exited.
+    workers: Vec<(JobHandle, oneshot::Receiver<()>)>,
 }
 
 impl EventEmitter<DownloadsEvent> for Downloads {}
@@ -114,6 +123,7 @@ impl Downloads {
             this.apply_settings(&s, cx);
         })
         .detach();
+        cx.on_app_quit(Self::quit_workers).detach();
         let seed = clock.now_ms() as u64;
         Self {
             rows: vec![],
@@ -140,6 +150,9 @@ impl Downloads {
             load_task: None,
             cookies: None,
             cookies_used: HashMap::new(),
+            once: HashMap::new(),
+            runs: 0,
+            workers: vec![],
         }
     }
 
@@ -195,6 +208,19 @@ impl Downloads {
         self.store
             .write(move |db| async move { db.set_format_label(id, &label).await });
         cx.notify();
+    }
+
+    /// The browser's cookies for one download, from a newer click on its link. A running worker
+    /// keeps what it started with; a row that has ended takes none.
+    pub fn set_once(&mut self, id: DownloadId, cookies: Arc<str>) {
+        if self.get(id).is_some_and(|r| !r.status.is_terminal()) {
+            self.once.insert(id, cookies);
+        }
+    }
+
+    /// Whether `id` holds cookies the browser sent.
+    pub fn has_once(&self, id: DownloadId) -> bool {
+        self.once.contains_key(&id)
     }
 
     /// Which set gave which cookie domains when `id` last started.
@@ -328,6 +354,7 @@ impl Downloads {
         spec: JobSpec,
         probe: Option<&ProbeResult>,
         format_label: Option<String>,
+        once: Option<Arc<str>>,
         cx: &mut Context<Self>,
     ) -> Task<Result<DownloadId>> {
         let mut new = match NewDownload::from_spec(&spec) {
@@ -352,7 +379,7 @@ impl Downloads {
             let id = read.await.inspect_err(|e| {
                 log::warn!("downloads: cannot store {}: {e:#}", new.url);
             })?;
-            this.update(cx, |this, cx| this.inserted(id, &new, spec, cx))?;
+            this.update(cx, |this, cx| this.inserted(id, &new, spec, once, cx))?;
             Ok(id)
         })
     }
@@ -362,6 +389,7 @@ impl Downloads {
         id: DownloadId,
         new: &NewDownload,
         spec: JobSpec,
+        once: Option<Arc<str>>,
         cx: &mut Context<Self>,
     ) {
         let now = self.clock.now_ms();
@@ -386,6 +414,10 @@ impl Downloads {
         row.refresh_lc();
         self.rows.insert(0, row);
         self.specs.insert(id, spec);
+        // before the pump: it starts the row at once
+        if let Some(once) = once {
+            self.once.insert(id, once);
+        }
         cx.notify();
         self.pump(cx);
     }
@@ -425,6 +457,7 @@ impl Downloads {
         }
         self.rows.retain(|r| r.id != id);
         self.specs.remove(&id);
+        self.once.remove(&id);
         self.partials.remove(&id);
         self.live.remove(&id);
         self.store
@@ -545,6 +578,7 @@ impl Downloads {
         }
         if to.is_terminal() {
             self.specs.remove(&id);
+            self.once.remove(&id);
         }
         self.store.write(move |db| async move {
             db.set_status(id, to, reason.as_deref()).await?;
@@ -589,6 +623,9 @@ impl Downloads {
     fn spawn_runner(&mut self, id: DownloadId, cx: &mut Context<Self>) {
         let backend = self.backend.clone();
         let cookies = self.cookies.clone();
+        let once = self.once.get(&id).cloned();
+        self.runs += 1;
+        let run = format!("{id}-{}", self.runs);
         let cached = self.specs.get(&id).cloned();
         let detail = cached.is_none().then(|| {
             self.store.read(move |db| async move {
@@ -617,13 +654,13 @@ impl Downloads {
                     return;
                 }
             };
-            // held until the task ends: dropping it removes the run's cookie file
-            let _run_file = match cookies {
+            // dropping it removes the run's cookie file
+            let run_file = match cookies {
                 Some((files, sets)) => {
                     let url = spec.url.clone();
                     let picked = cx
                         .background_executor()
-                        .spawn(async move { files.for_run(&sets, &url, &id.to_string()) })
+                        .spawn(async move { files.for_run(&sets, once.as_deref(), &url, &run) })
                         .await;
                     spec.cookies = Default::default();
                     picked.map(|(file, used)| {
@@ -641,13 +678,32 @@ impl Downloads {
                     this.update(cx, |this, cx| this.job_failed(id, error, cx))
                         .ok();
                 }
-                Ok((handle, mut events)) => {
-                    let attached = this.update(cx, |this, _| match this.jobs.get_mut(&id) {
-                        Some(job) => {
-                            job.handle = Some(handle);
-                            true
+                Ok((handle, mut from_worker)) => {
+                    // The worker may write its cookie file until it exits, which is when its events
+                    // end. That is after the last event and after this task, so the file is held
+                    // apart from both.
+                    let (send, mut events) = mpsc::unbounded();
+                    let (alive, exited) = oneshot::channel();
+                    cx.background_executor()
+                        .spawn(async move {
+                            while let Some(event) = from_worker.next().await {
+                                send.unbounded_send(event).ok();
+                            }
+                            drop(run_file);
+                            drop(alive);
+                        })
+                        .detach();
+                    let attached = this.update(cx, |this, _| {
+                        this.workers
+                            .retain_mut(|(_, exited)| matches!(exited.try_recv(), Ok(None)));
+                        this.workers.push((handle, exited));
+                        match this.jobs.get_mut(&id) {
+                            Some(job) => {
+                                job.handle = Some(handle);
+                                true
+                            }
+                            None => false,
                         }
-                        None => false,
                     });
                     if !matches!(attached, Ok(true)) {
                         // cancelled while starting: make sure the worker dies
@@ -675,6 +731,31 @@ impl Downloads {
                 _task: task,
             },
         );
+    }
+
+    /// Stops every worker, waits for them to exit and removes what is left of the cookie files.
+    /// Rows stay as they are: the next start finds them interrupted. Runs off the gpui thread,
+    /// which a quit blocks.
+    fn quit_workers(&mut self, cx: &mut Context<Self>) -> impl Future<Output = ()> + use<> {
+        // no event of a worker stopped here may turn into a failed or retried row
+        self.jobs.clear();
+        self.tick = None;
+        let background = cx.background_executor().clone();
+        let exits: Vec<_> = std::mem::take(&mut self.workers)
+            .into_iter()
+            .map(|(handle, exited)| {
+                background.spawn(self.backend.kill(handle)).detach();
+                exited
+            })
+            .collect();
+        let limit = background.timer(QUIT_WAIT);
+        let files = self.cookies.as_ref().map(|(files, _)| files.clone());
+        async move {
+            futures::future::select(futures::future::join_all(exits), limit).await;
+            if let Some(files) = files {
+                files.close_runs();
+            }
+        }
     }
 
     fn on_event(&mut self, id: DownloadId, event: JobEvent, cx: &mut Context<Self>) {

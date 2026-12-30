@@ -25,6 +25,7 @@ const IDS: &[&str] = &[
 struct Fake {
     paired: Mutex<Vec<String>>,
     adds: AtomicUsize,
+    reqs: Mutex<Vec<AddReq>>,
 }
 
 impl Host for Fake {
@@ -46,6 +47,7 @@ impl Host for Fake {
     }
     fn add(&self, req: AddReq) -> BoxFuture<'static, Result<Added, WireError>> {
         self.adds.fetch_add(1, Ordering::SeqCst);
+        self.reqs.lock().unwrap().push(req.clone());
         Box::pin(async move {
             Ok(Added {
                 download: req.start.then_some(7),
@@ -693,6 +695,7 @@ fn unreadable_store_is_set_aside_not_wiped() {
         std::fs::read(dir.path().join("extension.json.bad")).unwrap(),
         b"{ not json"
     );
+    let mut s = s;
     s.save().unwrap();
     assert!(
         dir.path().join("extension.json.bad").exists(),
@@ -702,4 +705,181 @@ fn unreadable_store_is_set_aside_not_wiped() {
     let empty = tempfile::tempdir().unwrap();
     store::Store::load(empty.path());
     assert!(!empty.path().join("extension.json.bad").exists());
+}
+
+// ---- one-time cookies ----
+
+/// Every log line of the test binary.
+struct Lines(Mutex<Vec<String>>);
+
+impl log::Log for Lines {
+    fn enabled(&self, _: &log::Metadata<'_>) -> bool {
+        true
+    }
+    fn log(&self, r: &log::Record<'_>) {
+        // what the app keeps (state::applog): its own lines, and only warnings of libraries
+        if r.target().starts_with("bridge") || r.level() <= log::Level::Warn {
+            self.0.lock().unwrap().push(r.args().to_string());
+        }
+    }
+    fn flush(&self) {}
+}
+
+static LINES: Lines = Lines(Mutex::new(Vec::new()));
+
+fn capture_log() {
+    if log::set_logger(&LINES).is_ok() {
+        log::set_max_level(log::LevelFilter::Debug);
+    }
+}
+
+/// Pairs and signs in; returns the token, the key and the signed-in socket.
+async fn pair_with_key(r: &Rig) -> (String, String, Ws) {
+    let code = r.bridge.new_code().code;
+    let mut ws = connect(r, A).await;
+    let v = call(
+        &mut ws,
+        json!({"type":"pair","code":code,"device":"Test PC"}),
+    )
+    .await;
+    assert_eq!(v["type"], "paired", "{v}");
+    let token = v["token"].as_str().unwrap().to_owned();
+    let key = v["key"].as_str().expect("paired carries a key").to_owned();
+    (token, key, ws)
+}
+
+fn sent_cookies(r: &Rig) -> Option<String> {
+    let reqs = r.host.reqs.lock().unwrap();
+    reqs.last()
+        .unwrap()
+        .cookies
+        .as_ref()
+        .map(|c| c.0.to_string())
+}
+
+#[tokio::test]
+async fn pairing_hands_out_a_key_once() {
+    use base64::Engine as _;
+    let r = rig();
+    let (token, key, _ws) = pair_with_key(&r).await;
+    let raw = base64::engine::general_purpose::STANDARD
+        .decode(&key)
+        .unwrap();
+    assert_eq!(raw.len(), 32);
+    let mut ws = connect(&r, A).await;
+    let v = call(&mut ws, json!({"type":"auth","token":token})).await;
+    assert_eq!(v["type"], "auth_ok");
+    assert!(v.get("key").is_none(), "never sent again");
+
+    let path = r.dir.path().join("extension.json");
+    assert!(std::fs::read_to_string(&path).unwrap().contains(&key));
+    let stored = store::Store::load(r.dir.path()).devices;
+    assert_eq!(
+        stored[0].key.as_deref(),
+        Some(key.as_str()),
+        "survives a restart"
+    );
+    let shown = format!("{stored:?} {:?}", r.bridge.devices());
+    assert!(!shown.contains(&key), "{shown}");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        let out = std::process::Command::new("icacls")
+            .arg(&path)
+            .creation_flags(0x0800_0000)
+            .output()
+            .unwrap();
+        let acl = String::from_utf8_lossy(&out.stdout);
+        assert!(!acl.contains("(I)"), "inherited rights are gone: {acl}");
+        assert_eq!(acl.matches(":(").count(), 1, "one account: {acl}");
+    }
+}
+
+#[tokio::test]
+async fn sealed_cookies_reach_the_host_and_never_a_log() {
+    capture_log();
+    let r = rig();
+    let (_, key, mut ws) = pair_with_key(&r).await;
+    let text = ".youtube.com\tTRUE\t/\tTRUE\t1900000000\tSID\tFAKESECRET-bridge\n";
+    // the frame's own link is the associated data, before the app tidies it
+    let url = "HTTPS://WWW.YouTube.com/watch?v=1";
+    let sealed = seal::tests::seal(&key, text.as_bytes(), url);
+    let add =
+        |url: &str, cookies: &str| json!({"type":"add","url":url,"start":true,"cookies":cookies});
+
+    assert_eq!(call(&mut ws, add(url, &sealed)).await["type"], "added");
+    assert_eq!(sent_cookies(&r).as_deref(), Some(text));
+    let debug = format!("{:?}", r.host.reqs.lock().unwrap());
+    assert!(!debug.contains("FAKESECRET"), "{debug}");
+    assert!(
+        !serde_json::to_string(&*r.host.reqs.lock().unwrap())
+            .unwrap()
+            .contains("FAKESECRET")
+    );
+
+    // a seal that does not open still adds the download
+    for (url, sealed) in [
+        ("https://www.youtube.com/watch?v=2", sealed.as_str()),
+        (url, "junk"),
+    ] {
+        assert_eq!(call(&mut ws, add(url, sealed)).await["type"], "added");
+        assert_eq!(sent_cookies(&r), None);
+    }
+    // a pairing whose key an older app dropped
+    lock(&r.bridge.inner.store).devices[0].key = None;
+    assert_eq!(call(&mut ws, add(url, &sealed)).await["type"], "added");
+    assert_eq!(sent_cookies(&r), None);
+    assert_eq!(r.host.adds.load(Ordering::SeqCst), 4);
+
+    let lines = LINES.0.lock().unwrap().join("\n");
+    assert!(lines.contains("cookies"), "one line says why: {lines}");
+    for secret in ["FAKESECRET", key.as_str(), sealed.as_str()] {
+        assert!(!lines.contains(secret), "{lines}");
+    }
+}
+
+#[tokio::test]
+async fn a_file_that_cannot_be_made_private_holds_no_key() {
+    let r = rig();
+    lock(&r.bridge.inner.store).write = |_, _| Err(std::io::Error::other("no acl"));
+    let (_, key, mut ws) = pair_with_key(&r).await;
+    let file = std::fs::read_to_string(r.dir.path().join("extension.json")).unwrap();
+    assert!(!file.contains(&key) && !file.contains("\"key\""), "{file}");
+    assert_eq!(
+        store::Store::load(r.dir.path()).devices.len(),
+        1,
+        "pairing works"
+    );
+    // the key in memory keeps working until the app restarts
+    let url = "https://www.youtube.com/watch?v=1";
+    let sealed = seal::tests::seal(&key, b"x\n", url);
+    call(
+        &mut ws,
+        json!({"type":"add","url":url,"start":true,"cookies":sealed}),
+    )
+    .await;
+    assert_eq!(sent_cookies(&r).as_deref(), Some("x\n"));
+}
+
+#[tokio::test]
+async fn sign_ins_save_at_most_once_an_hour() {
+    let r = rig();
+    let token = pair(&r, A).await;
+    let path = r.dir.path().join("extension.json");
+    let sign_in = async || {
+        let mut ws = connect(&r, A).await;
+        let v = call(&mut ws, json!({"type":"auth","token":token})).await;
+        assert_eq!(v["type"], "auth_ok");
+    };
+    std::fs::remove_file(&path).unwrap();
+    sign_in().await;
+    assert!(!path.exists(), "saved just now by the pairing");
+    lock(&r.bridge.inner.store).saved -= 3601;
+    sign_in().await;
+    assert!(path.exists());
+    // unpairing saves at once
+    std::fs::remove_file(&path).unwrap();
+    let hash = r.bridge.devices()[0].hash.clone();
+    r.bridge.remove(&hash);
+    assert!(path.exists());
 }

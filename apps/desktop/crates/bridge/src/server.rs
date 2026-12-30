@@ -15,7 +15,7 @@ use tokio_tungstenite::tungstenite::{Error as WsError, Message, http};
 
 use crate::store::{Stored, hash_token, now};
 use crate::wire::{AddReq, PROTO, Resp, WireError};
-use crate::{Ctl, Inner, lock};
+use crate::{Ctl, Inner, Secret, lock};
 
 pub(crate) const MAX_CONNECTIONS: usize = 8;
 const MAX_FRAME: usize = 64 * 1024;
@@ -26,6 +26,8 @@ const HOST_TIMEOUT: Duration = Duration::from_secs(15);
 const ADD_PER_MIN: usize = 20;
 const CHECK_PER_MIN: usize = 120;
 const MAX_FAILS: u8 = 3;
+/// How often a sign-in alone rewrites `extension.json`.
+const SEEN_EVERY_S: i64 = 3600;
 
 /// Refused handshakes any web page can cause: one log line per minute, with a count.
 static REFUSALS: std::sync::Mutex<Throttle> = std::sync::Mutex::new(Throttle {
@@ -286,10 +288,19 @@ impl Conn {
                 let Some(start) = v.get("start").and_then(Value::as_bool) else {
                     return err(id, "bad_request", "start must be true or false");
                 };
+                // sealed over the link as the frame has it, before `clean_url`
+                let cookies = s("cookies").and_then(|sealed| {
+                    let open = self.open_cookies(&sealed, &s("url")?);
+                    if open.is_none() {
+                        log::warn!("bridge: cannot open the cookies of a link, added without them");
+                    }
+                    open
+                });
                 let req = AddReq {
                     url,
                     preset: s("preset"),
                     start,
+                    cookies,
                 };
                 match tokio::time::timeout(HOST_TIMEOUT, self.inner.host.add(req)).await {
                     Ok(Ok(a)) => reply(Resp::Added(a), id),
@@ -305,6 +316,17 @@ impl Conn {
             }
             _ => err(id, "unknown_type", "unknown message type"),
         }
+    }
+
+    /// The cookies of an `add`, opened with this browser's pairing key.
+    fn open_cookies(&self, sealed: &str, url: &str) -> Option<Secret> {
+        let hash = self.authed.as_deref()?;
+        let key = lock(&self.inner.store)
+            .devices
+            .iter()
+            .find(|d| d.hash == hash)
+            .and_then(|d| d.key.clone())?;
+        crate::seal::open(&key, sealed, url)
     }
 
     fn pair(&mut self, id: Option<u64>, code: Option<String>, device: Option<String>) -> Out {
@@ -326,6 +348,9 @@ impl Conn {
         use base64::Engine as _;
         let token = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(raw);
         let hash = hash_token(&token);
+        let mut key = [0u8; 32];
+        getrandom::fill(&mut key).expect("the OS random source works");
+        let key = base64::engine::general_purpose::STANDARD.encode(key);
         {
             let mut st = lock(&self.inner.store);
             st.devices.push(Stored {
@@ -334,6 +359,7 @@ impl Conn {
                 origin: self.origin.clone(),
                 created: now(),
                 last_seen: now(),
+                key: Some(key.clone()),
             });
             if let Err(e) = st.save() {
                 st.devices.retain(|d| d.hash != hash);
@@ -344,7 +370,7 @@ impl Conn {
         self.set_authed(hash);
         log::info!("bridge: paired {device:?}");
         self.inner.host.paired(device.clone());
-        reply(Resp::Paired { token, device }, id)
+        reply(Resp::Paired { token, device, key }, id)
     }
 
     fn auth(&mut self, id: Option<u64>, token: Option<String>) -> Out {
@@ -359,16 +385,21 @@ impl Conn {
                 .devices
                 .iter_mut()
                 .find(|d| d.hash == hash && d.origin == *origin);
-            found.map(|d| {
+            let name = found.map(|d| {
                 d.last_seen = now();
                 d.name.clone()
-            })
+            });
+            // a service worker reconnects often: `last_seen` reaches the disk at most once an hour
+            if name.is_some()
+                && now() - st.saved >= SEEN_EVERY_S
+                && let Err(e) = st.save()
+            {
+                log::warn!("bridge: {e:#}");
+            }
+            name
         };
         match name {
             Some(device) => {
-                if let Err(e) = lock(&self.inner.store).save() {
-                    log::warn!("bridge: {e:#}");
-                }
                 self.set_authed(hash);
                 log::info!("bridge: {device:?} signed in");
                 reply(Resp::AuthOk { device }, id)

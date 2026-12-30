@@ -38,10 +38,15 @@ enum Req {
     Add {
         url: String,
         preset: Option<Preset>,
+        /// The browser's cookies for `url`.
+        cookies: Option<Arc<str>>,
         reply: oneshot::Sender<Result<Added, WireError>>,
     },
     /// Open `url` in the intake box and raise the window.
-    Intake(String),
+    Intake {
+        url: String,
+        cookies: Option<Arc<str>>,
+    },
     /// A browser paired.
     Paired(String),
 }
@@ -174,6 +179,7 @@ impl Host for Link {
         let found = self.find(req.url.clone());
         let tx = self.tx.clone();
         let (reply, done) = oneshot::channel();
+        let cookies = req.cookies.map(|c| c.0);
         Box::pin(async move {
             let kind = found
                 .await?
@@ -182,8 +188,11 @@ impl Host for Link {
             let gone = || WireError::new("internal", "the app is shutting down");
             // a playlist is never queued by one click; the user picks what to take in the app
             if !req.start || kind != Kind::Video {
-                tx.unbounded_send(Req::Intake(req.url))
-                    .map_err(|_| gone())?;
+                let intake = Req::Intake {
+                    url: req.url,
+                    cookies,
+                };
+                tx.unbounded_send(intake).map_err(|_| gone())?;
                 return Ok(Added {
                     download: None,
                     state: AddState::Intake,
@@ -193,6 +202,7 @@ impl Host for Link {
             tx.unbounded_send(Req::Add {
                 url: req.url,
                 preset,
+                cookies,
                 reply,
             })
             .map_err(|_| gone())?;
@@ -243,9 +253,20 @@ fn handle(req: Req, app: &AppState, cx: &mut App) {
             let default = app.default_preset(&url, cx).to_string();
             reply.send((presets(), default)).ok();
         }
-        Req::Intake(url) => platform::emit(Event::AddUrls(vec![url]), cx),
-        Req::Add { url, preset, reply } => {
-            let task = app.add_direct(url, preset, cx);
+        Req::Intake { url, cookies } => {
+            // under the link as the intake box will read it
+            if let Some(link) = domain::split_urls(&url).urls.first() {
+                app.probes.update(cx, |p, _| p.set_once(link, cookies));
+            }
+            platform::emit(Event::AddUrls(vec![url]), cx);
+        }
+        Req::Add {
+            url,
+            preset,
+            cookies,
+            reply,
+        } => {
+            let task = app.add_direct(url, preset, cookies, cx);
             cx.spawn(async move |cx| {
                 let result = task.await;
                 if matches!(result, Ok((_, false))) {

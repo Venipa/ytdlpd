@@ -2,6 +2,8 @@
 //! `Host` before upgrading, pairs a browser with a one-time 8-digit code and then authenticates it
 //! with a long random token (only its SHA-256 is stored). The app side is the [`Host`] trait.
 //! Runs on its own tokio runtime; no gpui.
+mod private;
+mod seal;
 mod server;
 mod store;
 mod wire;
@@ -21,6 +23,8 @@ use anyhow::{Context as _, Result};
 use futures::future::BoxFuture;
 use tokio::sync::{Semaphore, broadcast};
 
+pub use private::write_private;
+pub use seal::Secret;
 pub use wire::{AddReq, AddState, Added, Checked, Kind, PROTO, PresetInfo, WireError};
 
 /// How long a pairing code lives.

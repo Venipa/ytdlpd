@@ -173,6 +173,7 @@ dl-copied-title = Title copied
 dl-col-eta = ETA
 dl-empty-keys = or press
 dl-detail-cookies = Cookies
+dl-cookies-once = Browser, once
 dl-fix-running = { $fix }: working on the file…
 dl-fix-running-at = { $fix }: working on the file, { $percent }% done
 dl-fix-queued = { $fix }: waiting to work on the file

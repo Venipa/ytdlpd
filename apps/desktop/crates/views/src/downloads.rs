@@ -200,6 +200,13 @@ impl Downloads {
                 .clearable()
         });
         let list_focus = cx.focus_handle().tab_stop(true);
+        // closing the window drops the card without closing it
+        cx.on_release(|this: &mut Self, cx| {
+            for url in &this.urls {
+                this.app.probes.update(cx, |p, _| p.forget_once(url));
+            }
+        })
+        .detach();
         let subs = vec![
             // Tab into the list brings its selected row into sight, so the ring shows on it
             cx.on_focus(&list_focus, window, |this: &mut Self, _, cx| {
@@ -599,7 +606,8 @@ impl Downloads {
         let preset = self.preset;
         let added = match self.card(cx) {
             Card::Result(p) => {
-                self.enqueue(&p.url, preset, "", None, Some(&p), cx);
+                let once = self.once(&p.url, cx);
+                self.enqueue(&p.url, preset, "", None, Some(&p), once, cx);
                 1
             }
             Card::Batch => {
@@ -614,7 +622,8 @@ impl Downloads {
                     .collect();
                 for p in &ready {
                     let preset = self.preset_for(&p.url, cx);
-                    self.enqueue(&p.url, preset, "", None, Some(p), cx);
+                    let once = self.once(&p.url, cx);
+                    self.enqueue(&p.url, preset, "", None, Some(p), once, cx);
                 }
                 ready.len()
             }
@@ -624,6 +633,8 @@ impl Downloads {
                 let mut count = 0;
                 let off = self.playlist_off.clone();
                 let preset = self.preset_for(&page, cx);
+                // held under the link that was read, which `page` can differ from
+                let once = self.once(&p.url, cx);
                 for entry in entries.iter().filter(|e| !off.contains(&e.index)) {
                     let stub = ProbeResult {
                         url: entry.url.clone(),
@@ -634,7 +645,8 @@ impl Downloads {
                         thumbnail_url: entry.thumbnail_url.clone(),
                         ..Default::default()
                     };
-                    self.enqueue(&page, preset, "", Some(entry.index), Some(&stub), cx);
+                    let once = once.clone();
+                    self.enqueue(&page, preset, "", Some(entry.index), Some(&stub), once, cx);
                     count += 1;
                 }
                 count
@@ -667,7 +679,13 @@ impl Downloads {
         self.close_editor(cx);
     }
 
+    /// The browser's cookies held for a link of the card.
+    pub(crate) fn once(&self, url: &str, cx: &App) -> Option<Arc<str>> {
+        self.app.probes.read(cx).once(url)
+    }
+
     /// Adds one download; `format_spec` is for the Custom preset.
+    #[allow(clippy::too_many_arguments)] // `enqueue_job`'s own list
     pub(crate) fn enqueue(
         &mut self,
         url: &str,
@@ -675,6 +693,7 @@ impl Downloads {
         format_spec: &str,
         playlist_index: Option<u32>,
         probe: Option<&ProbeResult>,
+        once: Option<Arc<str>>,
         cx: &mut Context<Self>,
     ) {
         let label = match preset {
@@ -688,6 +707,7 @@ impl Downloads {
             playlist_index,
             probe,
             Some(label),
+            once,
             cx,
         );
         task.detach_and_log_err(cx);
@@ -1958,5 +1978,95 @@ https://b.example/2"
             super::one_per_line("https://a.example/1 https://b.example/2\r\n\nnot a link  \n"),
             "https://a.example/1\nhttps://b.example/2\nnot a link"
         );
+    }
+}
+
+#[cfg(test)]
+mod once_tests {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use gpui::TestAppContext;
+    use state::{AppState, FakeBackend, FakeTools, InitArgs};
+
+    use super::{Card, Downloads};
+
+    fn settle(
+        cx: &mut TestAppContext,
+        what: &str,
+        mut cond: impl FnMut(&mut TestAppContext) -> bool,
+    ) {
+        for _ in 0..600 {
+            cx.run_until_parked();
+            if cond(cx) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("timed out waiting for: {what}");
+    }
+
+    #[gpui::test]
+    fn every_entry_of_a_playlist_gets_the_cards_cookies(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let dir = std::env::temp_dir().join(format!("ytdlpd-views-once-{}", std::process::id()));
+        let app = cx.update(|cx| {
+            let settings = Default::default();
+            ui::Theme::init(
+                crate::look_of(&settings, None),
+                &crate::overrides_of(&settings, None),
+                cx,
+            );
+            let args = InitArgs {
+                data_dir: Some(dir.clone()),
+                backend: Some(Arc::new(FakeBackend::manual())),
+                tools: Some(Arc::new(FakeTools::new(None, false))),
+                ..Default::default()
+            };
+            state::init(args, cx).unwrap()
+        });
+        settle(cx, "load", |cx| {
+            cx.update(|cx| app.downloads.read(cx).loaded())
+        });
+        cx.update(|cx| assert!(cx.has_global::<AppState>()));
+        let (view, cx) = cx.add_window_view(Downloads::new);
+        // the webpage the lookup answers with is not the clicked link
+        let url = "https://www.youtube.com/playlist?list=short".to_string();
+        app.probes.update(cx, |p, _| {
+            p.set_once(
+                &url,
+                Some(".youtube.com\tTRUE\t/\tTRUE\t0\tSID\tx\n".into()),
+            );
+        });
+        view.update(cx, |v, cx| v.fill(std::slice::from_ref(&url), cx));
+        for _ in 0..600 {
+            cx.run_until_parked();
+            if view.read_with(cx, |v, cx| matches!(v.card(cx), Card::Playlist(_))) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        view.update(cx, |v, cx| {
+            let Card::Playlist(p) = v.card(cx) else {
+                panic!("no playlist card");
+            };
+            assert_ne!(p.webpage_url.as_deref(), Some(p.url.as_str()));
+            v.download(cx);
+        });
+        for _ in 0..600 {
+            cx.run_until_parked();
+            if app.downloads.read_with(cx, |d, _| d.rows().len() == 25) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        app.downloads.read_with(cx, |d, _| {
+            assert_eq!(d.rows().len(), 25);
+            assert!(d.rows().iter().all(|r| d.has_once(r.id)));
+        });
+        // closing the card lets them go
+        app.probes
+            .read_with(cx, |p, _| assert!(p.once(&url).is_none()));
+        std::fs::remove_dir_all(dir).ok();
     }
 }

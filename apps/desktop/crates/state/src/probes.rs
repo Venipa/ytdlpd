@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use domain::{Backend, EngineError, ErrorCode, ProbeOpts, ProbeResult};
 use futures::FutureExt as _;
+use futures::channel::oneshot;
 use gpui::{Context, Task};
 
 use crate::cookies::CookieFiles;
@@ -27,6 +28,8 @@ pub enum ProbeState {
 pub struct Probes {
     backend: Arc<dyn Backend>,
     states: HashMap<String, ProbeState>,
+    /// Cookies the browser sent for a link of the card: in memory only, dropped with the link.
+    once: HashMap<String, Arc<str>>,
     waiting: VecDeque<(String, ProbeOpts)>,
     running: HashMap<String, Task<()>>,
     /// Probes that hit the timeout (logged; the interpreter is not told).
@@ -43,6 +46,7 @@ impl Probes {
         Self {
             backend,
             states: HashMap::new(),
+            once: HashMap::new(),
             waiting: VecDeque::new(),
             running: HashMap::new(),
             abandoned: 0,
@@ -69,6 +73,24 @@ impl Probes {
         self.states.get(url)
     }
 
+    /// Holds the browser's cookies for a link the card is about to read (`None`: it has none).
+    pub fn set_once(&mut self, url: &str, cookies: Option<Arc<str>>) {
+        match cookies {
+            Some(cookies) => self.once.insert(url.to_string(), cookies),
+            None => self.once.remove(url),
+        };
+    }
+
+    /// The browser's cookies held for `url`.
+    pub fn once(&self, url: &str) -> Option<Arc<str>> {
+        self.once.get(url).cloned()
+    }
+
+    /// Drops them without forgetting the preview (the window closed).
+    pub fn forget_once(&mut self, url: &str) {
+        self.once.remove(url);
+    }
+
     /// Probes abandoned after a timeout so far.
     pub fn abandoned(&self) -> usize {
         self.abandoned
@@ -91,6 +113,7 @@ impl Probes {
     /// Forgets a URL; a running probe is abandoned.
     pub fn remove(&mut self, url: &str, cx: &mut Context<Self>) {
         self.states.remove(url);
+        self.once.remove(url);
         self.waiting.retain(|(u, _)| u != url);
         if self.running.remove(url).is_some() {
             self.pump(cx);
@@ -105,18 +128,22 @@ impl Probes {
             };
             let backend = self.backend.clone();
             let files = self.cookie_files.clone();
+            let once = self.once(&url);
             self.runs += 1;
             let run = format!("probe-{}", self.runs);
             let timeout = self.timeout;
             let (key, link) = (url.clone(), url.clone());
             let task = cx.spawn(async move |this, cx| {
-                // held until the probe ends: dropping it removes the cookie file
-                let _run_file = match (files, opts.cookies.take()) {
-                    (Some(files), Some(c)) => {
+                // dropping it removes the cookie file
+                let run_file = match (files, opts.cookies.take()) {
+                    (Some(files), c) if c.is_some() || once.is_some() => {
                         let link = link.clone();
+                        let sets = c.map(|c| c.sets).unwrap_or_default();
                         let picked = cx
                             .background_executor()
-                            .spawn(async move { files.for_run(&c.sets, &link, &run) })
+                            .spawn(
+                                async move { files.for_run(&sets, once.as_deref(), &link, &run) },
+                            )
                             .await;
                         picked.map(|(file, _)| {
                             opts.cookies = Some(domain::CookiesSettings {
@@ -129,7 +156,29 @@ impl Probes {
                     }
                     _ => None,
                 };
-                let probe = backend.probe(link, opts);
+                let mut probe = backend.probe(link, opts);
+                if let Some(file) = run_file {
+                    // The lookup runs on after a timeout or a removed link and may still use the
+                    // file, so it is held until the lookup itself ends.
+                    let (send, answer) = oneshot::channel();
+                    cx.background_executor()
+                        .spawn(async move {
+                            let result = probe.await;
+                            drop(file);
+                            send.send(result).ok();
+                        })
+                        .detach();
+                    probe = answer
+                        .map(|a| {
+                            a.unwrap_or_else(|_| {
+                                Err(EngineError::new(
+                                    ErrorCode::Unknown,
+                                    "the link preview died",
+                                ))
+                            })
+                        })
+                        .boxed();
+                }
                 let timer = cx.background_executor().timer(timeout);
                 let outcome = futures::select! {
                     result = probe.fuse() => Some(result),

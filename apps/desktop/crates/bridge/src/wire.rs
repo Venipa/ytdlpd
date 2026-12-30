@@ -1,6 +1,8 @@
 //! Wire messages of protocol v1 (JSON text frames `{"v":1,"id":..,"type":..,..}`).
 use serde::{Deserialize, Serialize};
 
+use crate::Secret;
+
 /// Protocol version this build speaks.
 pub const PROTO: u32 = 1;
 
@@ -58,6 +60,9 @@ pub struct AddReq {
     pub preset: Option<String>,
     /// `true` queues at once, `false` opens the link in the app's intake box.
     pub start: bool,
+    /// The browser's cookies for this one link, already opened. Never written anywhere.
+    #[serde(skip)]
+    pub cookies: Option<Secret>,
 }
 
 /// Where an added link ended up.
@@ -118,6 +123,8 @@ pub(crate) enum Resp {
     Paired {
         token: String,
         device: String,
+        /// Seals the cookies of later `add`s; sent this once.
+        key: String,
     },
     AuthOk {
         device: String,

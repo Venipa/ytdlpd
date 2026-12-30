@@ -1,8 +1,9 @@
 //! Cookie set files under `<data>/cookies/sets/<id>.txt`, and the private per-run file a download
 //! or probe gets with only the cookies for its link (removed when the run ends).
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
+pub use bridge::write_private;
 use domain::cookies::{SetText, select};
 use domain::{CookieSet, CookieSource, CookiesMode, CookiesSettings};
 
@@ -12,6 +13,8 @@ pub type Used = Vec<(String, Vec<String>)>;
 #[derive(Clone, Debug)]
 pub struct CookieFiles {
     dir: PathBuf,
+    /// Set at quit: no run file is written after the last sweep. Shared by every clone.
+    closed: Arc<Mutex<bool>>,
 }
 
 /// Removes its run file when dropped (the download or probe task ended or was dropped).
@@ -33,6 +36,7 @@ impl CookieFiles {
     pub fn new(data: &Path) -> Self {
         Self {
             dir: data.join("cookies"),
+            closed: Arc::default(),
         }
     }
 
@@ -62,23 +66,48 @@ impl CookieFiles {
     }
 
     /// Writes the cookies switched-on sets have for `url` to a private file named after `run`.
-    /// Blocking (reads every set); `None` when no set has cookies for the link.
-    pub fn for_run(&self, sets: &[CookieSet], url: &str, run: &str) -> Option<(RunFile, Used)> {
+    /// `once` are the cookies the browser sent for this link: they count as a first set, which
+    /// [`Used`] lists without a name. Blocking (reads every set); `None` when there are no cookies
+    /// for the link.
+    pub fn for_run(
+        &self,
+        sets: &[CookieSet],
+        once: Option<&str>,
+        url: &str,
+        run: &str,
+    ) -> Option<(RunFile, Used)> {
+        // yt-dlp warns about a line it cannot read by quoting it, so only a whole file goes to it
+        let once = once.filter(|text| {
+            let ok = domain::cookies::check(text).is_ok();
+            if !ok {
+                log::warn!("cookies: the browser's cookies are not a cookies file, left out");
+            }
+            ok
+        });
         let texts: Vec<(&CookieSet, String)> = sets
             .iter()
             .filter(|s| s.on)
             .filter_map(|s| Some((s, self.read(&s.id)?)))
             .collect();
-        let views: Vec<SetText> = texts
-            .iter()
-            .map(|(s, text)| SetText {
+        let first = once.map(|text| SetText {
+            name: "",
+            off_domains: &[],
+            text,
+        });
+        let views: Vec<SetText> = first
+            .into_iter()
+            .chain(texts.iter().map(|(s, text)| SetText {
                 name: &s.name,
                 off_domains: &s.off_domains,
                 text,
-            })
+            }))
             .collect();
         let picked = select(&views, url)?;
         let path = self.dir.join("run").join(format!("{run}.txt"));
+        let closed = self.closed.lock().unwrap_or_else(|e| e.into_inner());
+        if *closed {
+            return None;
+        }
         match write_private(&path, &picked.text) {
             Ok(()) => Some((RunFile(path), picked.used)),
             Err(error) => {
@@ -115,6 +144,13 @@ impl CookieFiles {
     /// Removes run files a killed app left behind.
     pub fn sweep_runs(&self) {
         std::fs::remove_dir_all(self.dir.join("run")).ok();
+    }
+
+    /// The last sweep before the app exits: nothing is written after it.
+    pub fn close_runs(&self) {
+        let mut closed = self.closed.lock().unwrap_or_else(|e| e.into_inner());
+        *closed = true;
+        self.sweep_runs();
     }
 
     /// Turns the old single-source setting (a file, or a browser) into the first set.
@@ -179,39 +215,6 @@ pub fn browser_name(key: &str) -> String {
     .to_string()
 }
 
-/// Writes `text` readable by the owner only: mode 0600 on unix, an owner-only ACL on Windows.
-pub fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let mut o = std::fs::OpenOptions::new();
-    o.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
-    o.open(path)?.write_all(text.as_bytes())?;
-    #[cfg(windows)]
-    restrict_acl(path)?;
-    Ok(())
-}
-
-#[cfg(windows)]
-fn restrict_acl(path: &Path) -> std::io::Result<()> {
-    use std::os::windows::process::CommandExt;
-    let user = std::env::var("USERNAME").map_err(std::io::Error::other)?;
-    let st = std::process::Command::new("icacls")
-        .arg(path)
-        .args(["/inheritance:r", "/grant:r"])
-        .arg(format!("{user}:(R,W,D)"))
-        .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
-        .output()?;
-    if !st.status.success() {
-        return Err(std::io::Error::other(
-            "cannot restrict the cookie file permissions",
-        ));
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -229,7 +232,7 @@ mod tests {
             ..Default::default()
         };
         let (run, used) = files
-            .for_run(std::slice::from_ref(&set), "https://vimeo.com/1", "7")
+            .for_run(std::slice::from_ref(&set), None, "https://vimeo.com/1", "7")
             .unwrap();
         let written = std::fs::read_to_string(run.path()).unwrap();
         assert!(written.contains("\tv\t") && !written.contains("SID"));
@@ -248,7 +251,49 @@ mod tests {
         drop(run);
         assert!(!path.exists());
         let off = CookieSet { on: false, ..set };
-        assert!(files.for_run(&[off], "https://vimeo.com/1", "8").is_none());
+        assert!(
+            files
+                .for_run(&[off], None, "https://vimeo.com/1", "8")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn browser_cookies_load_and_win_over_the_sets() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = CookieFiles::new(dir.path());
+        files
+            .write(
+                "s1",
+                ".youtube.com\tTRUE\t/\tTRUE\t1900000000\tSID\tfrom-set\n",
+            )
+            .unwrap();
+        let sets = [CookieSet {
+            id: "s1".into(),
+            name: "Main".into(),
+            on: true,
+            ..Default::default()
+        }];
+        // as the extension writes them: no header line
+        let once = ".youtube.com\tTRUE\t/\tTRUE\t1900000000\tSID\tsécret\nwww.youtube.com\tFALSE\t/\tTRUE\t0\tsess\tx=y\n";
+        assert_eq!(domain::cookies::check(once), Ok(2));
+        let url = "https://youtu.be/abc";
+        let (run, used) = files.for_run(&sets, Some(once), url, "1").unwrap();
+        let text = std::fs::read_to_string(run.path()).unwrap();
+        assert!(
+            text.contains("sécret") && !text.contains("from-set"),
+            "{text}"
+        );
+        assert_eq!(used[0].0, "");
+        // a line yt-dlp would skip with a warning that quotes it
+        let bad = format!("{once}.youtube.com\tTRUE\t/\tTRUE\t0\tn\ta\tb\n");
+        let (run, used) = files.for_run(&sets, Some(&bad), url, "2").unwrap();
+        assert!(
+            std::fs::read_to_string(run.path())
+                .unwrap()
+                .contains("from-set")
+        );
+        assert_eq!(used[0].0, "Main");
     }
 
     #[test]
