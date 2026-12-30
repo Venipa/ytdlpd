@@ -76,16 +76,20 @@ fn keeps_permissions(file: &File) -> bool {
 fn restrict_acl(path: &Path) -> Result<()> {
     use std::os::windows::process::CommandExt;
     let user = std::env::var("USERNAME").map_err(std::io::Error::other)?;
-    let st = std::process::Command::new("icacls")
-        .arg(path)
-        .args(["/inheritance:r", "/grant:r"])
-        .arg(format!("{user}:(R,W,D)"))
-        .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
-        .output()?;
-    if !st.status.success() {
-        return Err(std::io::Error::other(
-            "cannot restrict the file permissions",
-        ));
+    let grant = format!("{user}:(R,W,D)");
+    // `/inheritance:r` takes only inherited rights away: `/reset` first drops those set on the file
+    // itself, which an earlier file can have and an administrator's new files do have
+    for args in [&["/reset"][..], &["/inheritance:r", "/grant:r", &grant]] {
+        let st = std::process::Command::new("icacls")
+            .arg(path)
+            .args(args)
+            .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+            .output()?;
+        if !st.status.success() {
+            return Err(std::io::Error::other(
+                "cannot restrict the file permissions",
+            ));
+        }
     }
     Ok(())
 }
@@ -131,11 +135,34 @@ mod tests {
         write_private(&path, "secret").unwrap();
         // builds and tests run on NTFS
         assert!(keeps_permissions(&File::open(&path).unwrap()));
+        let acl = icacls(&path, &[]);
+        assert!(acl.contains(":(R,W,D)") && !acl.contains("(I)"), "{acl}");
+    }
+
+    #[cfg(windows)]
+    fn icacls(path: &Path, args: &[&str]) -> String {
+        use std::os::windows::process::CommandExt as _;
         let out = std::process::Command::new("icacls")
-            .arg(&path)
+            .arg(path)
+            .args(args)
+            .creation_flags(0x0800_0000)
             .output()
             .unwrap();
-        let acl = String::from_utf8_lossy(&out.stdout).into_owned();
-        assert!(acl.contains(":(R,W,D)") && !acl.contains("(I)"), "{acl}");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn rights_set_on_an_earlier_file_go_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.txt");
+        std::fs::write(&path, "old").unwrap();
+        // everyone, and the administrators as an administrator's new files have them
+        icacls(&path, &["/grant", "*S-1-1-0:(R)", "*S-1-5-32-544:(F)"]);
+        assert!(icacls(&path, &[]).matches(":(").count() > 2);
+        write_private(&path, "secret").unwrap();
+        let acl = icacls(&path, &[]);
+        assert_eq!(acl.matches(":(").count(), 1, "one account: {acl}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "secret");
     }
 }
