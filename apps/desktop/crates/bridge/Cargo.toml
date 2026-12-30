@@ -22,5 +22,8 @@ sha2.workspace = true
 tokio.workspace = true
 tokio-tungstenite.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Storage_FileSystem", "Win32_System_SystemServices"] }
+
 [dev-dependencies]
 tempfile.workspace = true
