@@ -25,6 +25,7 @@ async function paintBadge(state: State) {
 const platform = (navigator as any).userAgentData?.platform ?? "PC";
 const client = new Client({
   store,
+  api: chrome,
   ext: chrome.runtime.getManifest().version,
   device: () => chrome.i18n.getMessage("device_name", [platform]),
   onState: (s) => void paintBadge(s),

@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { backoff, Client, type Store } from "../src/client";
+import { fakeApi } from "./cookies.test";
 
 /** A fake ytdlpd bridge: speaks hello/auth/pair/check/add/ping like the real one. */
 function fakeApp(o: { port?: number; instance: string; tokens?: string[]; code?: string; helloError?: { code: string; retry_after_ms?: number }; paired?: object }) {
   const tokens = new Set(o.tokens ?? []);
   const seen: string[] = [];
+  const frames: any[] = [];
   const sockets = new Set<any>();
   const server = Bun.serve({
     port: o.port ?? 0,
@@ -16,6 +18,7 @@ function fakeApp(o: { port?: number; instance: string; tokens?: string[]; code?:
       message(ws, raw) {
         const m = JSON.parse(String(raw));
         seen.push(m.type);
+        frames.push(m);
         const reply = (body: object) => ws.send(JSON.stringify({ v: 1, id: m.id, ...body }));
         const err = (code: string) => reply({ type: "error", code, message: code });
         switch (m.type) {
@@ -30,7 +33,7 @@ function fakeApp(o: { port?: number; instance: string; tokens?: string[]; code?:
       },
     },
   });
-  return { port: server.port as number, seen, tokens, sockets, stop: () => server.stop(true) };
+  return { port: server.port as number, frames, seen, tokens, sockets, stop: () => server.stop(true) };
 }
 
 function memory(init: Record<string, any> = {}): Store & { data: Record<string, any> } {
@@ -259,5 +262,127 @@ describe("client", () => {
     const fresh = new Client(opts(store, [a.port]));
     closers.push(() => fresh.close());
     expect(await fresh.connect()).toBe("removed");
+  });
+});
+
+const KEY = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
+const SECRET = "s3cret-value";
+
+async function open(b64: string, url: string): Promise<string> {
+  const raw = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+  const k = await crypto.subtle.importKey("raw", raw(KEY), "AES-GCM", false, ["decrypt"]);
+  const all = raw(b64);
+  const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: all.slice(0, 12), additionalData: new TextEncoder().encode(url) }, k, all.slice(12));
+  return new TextDecoder().decode(plain);
+}
+
+describe("cookies", () => {
+  const jar = (value = SECRET) => fakeApi({ normal: [{ domain: ".youtube.com", hostOnly: false, path: "/", secure: true, session: true, name: "SID", value }] });
+
+  async function ready(data: Record<string, any>, api: any) {
+    const app = fakeApp({ instance: "a", tokens: ["t"] });
+    const c = new Client({ ...opts(memory({ tokens: { a: "t" }, ...data }), [app.port]), api, pingMs: 60000 });
+    closers.push(app.stop, () => c.close());
+    await c.connect();
+    const added = () => app.frames.filter((f) => f.type === "add");
+    return { app, c, added };
+  }
+
+  /** Everything the client logs while `f` runs. */
+  async function logged(f: () => Promise<unknown>) {
+    const lines: string[] = [];
+    const was = console.warn;
+    console.warn = (...a: unknown[]) => void lines.push(a.map(String).join(" "));
+    try { await f(); } finally { console.warn = was; }
+    return lines;
+  }
+
+  test("add seals the cookies for the url it sends, after the fix-up", async () => {
+    const api = jar();
+    const { c, added } = await ready({ keys: { a: KEY } }, api);
+    const lines = await logged(() => c.add("https://beeg.com/-01234567890123", null, true, 1));
+    const [f] = added();
+    expect(f.url).toBe("https://beeg.com/-1234567890123");
+    expect(api.asked[0].url).toBe(f.url);
+    expect(await open(f.cookies, f.url)).toContain(SECRET);
+    expect(JSON.stringify(f)).not.toContain(SECRET);
+    expect(lines).toEqual([]);
+  });
+
+  test("no tab id: no cookies, the store is never read", async () => {
+    const api = jar();
+    const { c, added } = await ready({ keys: { a: KEY } }, api);
+    await c.add("https://youtube.com/x", null);
+    expect(added()[0]).not.toHaveProperty("cookies");
+    expect(api.asked).toEqual([]);
+  });
+
+  test("cookie trouble still adds the download and logs one line without values", async () => {
+    const broken = { ...jar(), cookies: { getAllCookieStores: async () => [{ id: "normal", tabIds: [1] }], getAll: async () => { throw new TypeError(`boom ${SECRET}`); } } };
+    for (const [data, api, tab] of [
+      [{}, jar(), 1],
+      [{ keys: { b: KEY } }, jar(), 1],
+      [{ keys: { a: KEY } }, broken, 1],
+      [{ keys: { a: KEY } }, jar(SECRET + "é".repeat(20 * 1024)), 1],
+      [{ keys: { a: "not base64 !" } }, jar(), 1],
+      [{ keys: { a: KEY } }, jar(), 3],
+    ] as const) {
+      const { c, added } = await ready(data, api);
+      const lines = await logged(async () => expect(await c.add("https://youtube.com/x", null, true, tab)).toMatchObject({ state: "queued" }));
+      expect(added()[0]).not.toHaveProperty("cookies");
+      expect(lines.length).toBe(1);
+      expect(lines[0]).not.toContain(SECRET);
+      expect(lines[0]).not.toContain("boom");
+    }
+  });
+
+  test("a site without cookies sends the add without the field", async () => {
+    const { c, added } = await ready({ keys: { a: KEY } }, fakeApi({}));
+    expect(await logged(() => c.add("https://youtube.com/x", null, true, 1))).toEqual([]);
+    expect(added()[0]).not.toHaveProperty("cookies");
+  });
+
+  async function paired(reply?: object, keys?: object) {
+    const app = fakeApp({ instance: "a", code: "12345678", paired: reply });
+    const store = memory(keys ? { keys } : {});
+    const c = new Client(opts(store, [app.port]));
+    closers.push(app.stop, () => c.close());
+    await c.connect();
+    await c.pair("12345678");
+    return { app, c, store };
+  }
+  const withKey = { type: "paired", token: "tok-a", key: KEY };
+
+  test("pairing stores the key under the instance", async () => {
+    const { c, store } = await paired(withKey);
+    expect(store.data.keys).toEqual({ a: KEY });
+    expect(await c.hasKey()).toBe(true);
+  });
+
+  test("an older app pairs without a key and a stale one is dropped", async () => {
+    const { c, store } = await paired(undefined, { a: "old", b: "other" });
+    expect(c.state).toBe("ready");
+    expect(store.data.keys).toEqual({ b: "other" });
+    expect(await c.hasKey()).toBe(false);
+  });
+
+  test("the key goes wherever the token goes: disconnect, 4403, bad_token", async () => {
+    const left = (s: { data: Record<string, any> }) => [s.data.tokens, s.data.keys];
+    const one = await paired(withKey, { b: "other" });
+    await one.c.disconnect();
+    expect(left(one.store)).toEqual([{}, { b: "other" }]);
+
+    const two = await paired(withKey);
+    for (const ws of two.app.sockets) ws.close(4403);
+    await until(() => two.c.state === "removed");
+    expect(left(two.store)).toEqual([{}, {}]);
+
+    const app = fakeApp({ instance: "a" });
+    closers.push(app.stop);
+    const store = memory({ tokens: { a: "stale" }, keys: { a: KEY } });
+    const c = new Client(opts(store, [app.port]));
+    closers.push(() => c.close());
+    await c.connect();
+    expect(left(store)).toEqual([{}, {}]);
   });
 });

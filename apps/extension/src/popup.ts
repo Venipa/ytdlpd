@@ -18,6 +18,9 @@ function head(dot: string, text: string) {
   $("status").textContent = text;
 }
 
+/** Whether the app gave a pairing key: without one no cookies can be sent. */
+let hasKey = false;
+
 async function render() {
   const r = await send({ t: "status" }).catch(() => ({ ok: false }));
   const state = r?.ok ? r.state : "offline";
@@ -25,6 +28,7 @@ async function render() {
     head("", t("popup_connected"));
     $("version").textContent = "v" + chrome.runtime.getManifest().version;
     only("ready");
+    hasKey = !!r.key;
     return readyView();
   }
   if (state === "unpaired" || state === "removed") {
@@ -62,18 +66,26 @@ $("retry").addEventListener("click", render);
 $("disconnect").addEventListener("click", async () => { await send({ t: "disconnect" }); render(); });
 
 // ---- paired view: current site
-async function pageUrl(): Promise<string | undefined> {
+async function page(): Promise<{ url: string; tabId: number } | undefined> {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (tab?.id === undefined) return undefined;
-  try { return (await chrome.tabs.sendMessage(tab.id, { t: "where" }, { frameId: 0 }))?.url; } catch { return undefined; }
+  try {
+    const url = (await chrome.tabs.sendMessage(tab.id, { t: "where" }, { frameId: 0 }))?.url;
+    return url ? { url, tabId: tab.id } : undefined;
+  } catch { return undefined; }
 }
 
 async function readyView() {
-  const store = await chrome.storage.local.get(["enabled", "hidden", "links"]);
+  const store = await chrome.storage.local.get(["enabled", "hidden", "links", "cookies"]);
   const sw = $("enabled");
   sw.setAttribute("aria-checked", String(store.enabled !== false));
   $("links").setAttribute("aria-checked", String(store.links !== false));
-  const url = await pageUrl();
+  const cookies = $<HTMLButtonElement>("cookies");
+  cookies.disabled = !hasKey;
+  cookies.setAttribute("aria-checked", String(hasKey && store.cookies !== false));
+  $("cookies-sub").textContent = hasKey ? t("popup_cookies_sub") : t("popup_cookies_nokey");
+  const here = await page();
+  const url = here?.url;
   const dl = $<HTMLButtonElement>("download");
   dl.disabled = true;
   $("show").hidden = true;
@@ -96,7 +108,7 @@ async function readyView() {
     dl.disabled = false;
     dl.onclick = async () => {
       dl.disabled = true;
-      const r = await send({ t: "add-url", url }).catch(() => ({ ok: false, code: "offline" }));
+      const r = await send({ t: "add-url", url, tabId: here!.tabId }).catch(() => ({ ok: false, code: "offline" }));
       const out = $("result");
       out.hidden = false;
       out.textContent = r?.ok ? t(r.added.state === "intake" ? "bar_opened" : r.added.duplicate ? "bar_duplicate" : "bar_added") : errText(r?.code);
@@ -117,6 +129,12 @@ $("links").addEventListener("click", async () => {
   const on = $("links").getAttribute("aria-checked") !== "true";
   $("links").setAttribute("aria-checked", String(on));
   await chrome.storage.local.set({ links: on });
+});
+
+$("cookies").addEventListener("click", async () => {
+  const on = $("cookies").getAttribute("aria-checked") !== "true";
+  $("cookies").setAttribute("aria-checked", String(on));
+  await chrome.storage.local.set({ cookies: on });
 });
 
 void render();

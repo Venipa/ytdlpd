@@ -5,7 +5,7 @@ import { hide, hostOf, isHidden } from "./hidden";
 import { WireError, type Added, type Checked, type Msg, type State } from "./protocol";
 
 export type Reply =
-  | { ok: true; supported?: boolean; checked?: Checked; added?: Added; state?: State; label?: string; port?: number; appVersion?: string; error?: string; retryAfterMs?: number; off?: boolean; links?: boolean; host?: string }
+  | { ok: true; supported?: boolean; checked?: Checked; added?: Added; state?: State; label?: string; port?: number; appVersion?: string; error?: string; retryAfterMs?: number; off?: boolean; links?: boolean; host?: string; key?: boolean }
   | { ok: false; code: string; message?: string; retryAfterMs?: number };
 
 export interface Deps {
@@ -56,6 +56,9 @@ export function makeHandler(d: Deps) {
 
   /** Newest link check per tab: an older one that finishes late is dropped. */
   const linkSeq = new Map<number, number>();
+  /** The tab whose cookies go with an add: none while the switch is off, or when it cannot be read. */
+  const cookieTab = (id: number | undefined) => d.store.get("cookies").then((v) => (v !== false ? id : undefined), () => undefined);
+
   const linkUrl = (u: unknown): u is string => typeof u === "string" && u.length <= MAX_URL && isHttp(u);
 
   return async function handle(msg: Msg, s: Sender): Promise<Reply> {
@@ -67,7 +70,7 @@ export function makeHandler(d: Deps) {
       switch (msg.t) {
         case "status":
           await (client.state === "offline" ? client.connect() : Promise.resolve());
-          return { ok: true, state: client.state, label: client.label, port: client.port, appVersion: client.appVersion, error: client.lastError?.code, retryAfterMs: client.lastError?.retryAfterMs };
+          return { ok: true, state: client.state, label: client.label, port: client.port, appVersion: client.appVersion, error: client.lastError?.code, retryAfterMs: client.lastError?.retryAfterMs, key: client.state === "ready" && (await client.hasKey()) };
         case "view": {
           if (!content) return { ok: false, code: "unauthorized" };
           const top = (await topOf(s)) ?? s.url!;
@@ -111,14 +114,14 @@ export function makeHandler(d: Deps) {
           const checked = await client.check(msg.url); // cached from the hover
           if (!offers(checked, true)) return { ok: false, code: "unsupported" };
           const preset = typeof msg.preset === "string" && checked.presets?.some((p) => p.id === msg.preset) ? msg.preset : null;
-          return { ok: true, added: await client.add(msg.url, preset) };
+          return { ok: true, added: await client.add(msg.url, preset, true, await cookieTab(s.tab!.id)) };
         }
         case "add": {
           if (!content) return { ok: false, code: "unauthorized" };
           const r = await find(candidateUrls(s, !!msg.cover, await topOf(s)));
           if (!offers(r.checked)) return { ok: false, code: "unsupported" };
           const preset = typeof msg.preset === "string" && r.checked.presets?.some((p) => p.id === msg.preset) ? msg.preset : null;
-          return { ok: true, added: await client.add(r.url, preset) };
+          return { ok: true, added: await client.add(r.url, preset, true, await cookieTab(s.tab!.id)) };
         }
         case "check-url": {
           if (!popup || !isHttp(msg.url)) return { ok: false, code: "bad_url" };
@@ -127,7 +130,7 @@ export function makeHandler(d: Deps) {
         }
         case "add-url": {
           if (!popup || !isHttp(msg.url)) return { ok: false, code: "bad_url" };
-          return { ok: true, added: await client.add(msg.url, null) };
+          return { ok: true, added: await client.add(msg.url, null, true, await cookieTab(typeof msg.tabId === "number" ? msg.tabId : undefined)) };
         }
         case "pair":
           if (!popup) return { ok: false, code: "unauthorized" };

@@ -12,10 +12,12 @@ const checked = (supported: boolean, kind: Checked["kind"] = "video"): Checked =
 
 function setup(supportedUrls: string[], kind: Checked["kind"] = "video") {
   const calls: any[] = [];
+  const tabs: (number | undefined)[] = [];
   const client: any = {
     state: "ready",
     check: async (u: string) => { calls.push(["check", u]); return checked(supportedUrls.includes(u), kind); },
-    add: async (u: string, p: string | null) => { calls.push(["add", u, p]); return { id: 1, state: "queued", duplicate: false }; },
+    hasKey: async () => true,
+    add: async (u: string, p: string | null, _start?: boolean, tab?: number) => { calls.push(["add", u, p]); tabs.push(tab); return { id: 1, state: "queued", duplicate: false }; },
     pair: async (c: string) => { calls.push(["pair", c]); },
     disconnect: async () => { calls.push(["disconnect"]); },
   };
@@ -23,7 +25,7 @@ function setup(supportedUrls: string[], kind: Checked["kind"] = "video") {
   const hosts: string[] = [];
   const data: Record<string, any> = {};
   const store = { get: async (k: string) => data[k], set: async (k: string, v: any) => { data[k] = v; } };
-  return { calls, tops, hosts, data, handle: makeHandler({ client, extId: ID, popupUrl: POPUP, tops, store, setMenuHost: (h) => hosts.push(h) }) };
+  return { calls, tabs, tops, hosts, data, handle: makeHandler({ client, extId: ID, popupUrl: POPUP, tops, store, setMenuHost: (h) => hosts.push(h) }) };
 }
 
 describe("sender checks", () => {
@@ -177,6 +179,33 @@ describe("sender checks", () => {
     gates.forEach((g) => g());
     expect(await first).toMatchObject({ ok: false, code: "superseded" });
     expect(await second).toMatchObject({ ok: true, supported: true });
+  });
+
+  test("every add names the clicked tab, the popup's by its message, unless the switch is off", async () => {
+    const u = "https://youtube.com/watch?v=1";
+    const s = setup([u]);
+    const all = async () => {
+      s.tabs.length = 0;
+      await s.handle({ t: "add", preset: null, cover: false }, content(u));
+      await s.handle({ t: "add-link", url: u, preset: null }, content("https://a.example/"));
+      await s.handle({ t: "add-url", url: u, tabId: 9 }, popup);
+      await s.handle({ t: "add-url", url: u }, popup);
+      await s.handle({ t: "add-url", url: u, tabId: "9" as any }, popup);
+      return s.tabs;
+    };
+    expect(await all()).toEqual([7, 7, 9, undefined, undefined]);
+    s.data.cookies = false;
+    expect(await all()).toEqual([undefined, undefined, undefined, undefined, undefined]);
+    s.data.cookies = true;
+    expect(await all()).toEqual([7, 7, 9, undefined, undefined]);
+    // a switch that cannot be read counts as off, and the adds still go through
+    Object.defineProperty(s.data, "cookies", { get() { throw new Error("storage"); } });
+    expect(await all()).toEqual([undefined, undefined, undefined, undefined, undefined]);
+  });
+
+  test("status says whether there is a key, never the key", async () => {
+    const s = setup([]);
+    expect(await s.handle({ t: "status" }, popup)).toMatchObject({ ok: true, key: true });
   });
 
   test("view carries the links switch", async () => {

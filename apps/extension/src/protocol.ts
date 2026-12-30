@@ -55,7 +55,7 @@ export type Msg =
   | { t: "check-link"; url: string }
   | { t: "add-link"; url: string; preset: string | null }
   | { t: "check-url"; url: string }
-  | { t: "add-url"; url: string };
+  | { t: "add-url"; url: string; tabId?: number };
 
 /** Chrome storage keys. */
 export interface Hidden { pages: string[]; domains: string[] }

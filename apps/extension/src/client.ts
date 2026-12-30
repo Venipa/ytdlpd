@@ -1,3 +1,4 @@
+import { cookieText, MAX_TEXT, seal, type CookieApi } from "./cookies";
 import { fixUrl } from "./rules";
 import { PORTS, PROTO, WireError, type Added, type Checked, type Frame, type HelloOk, type State } from "./protocol";
 
@@ -9,6 +10,8 @@ export interface Options {
   device: () => string;
   ports?: number[];
   WS?: typeof WebSocket;
+  /** Where cookies come from; without it no add carries any. */
+  api?: CookieApi;
   connectMs?: number;
   /** Open timeout for the port that worked last: after failed sockets Chromium holds new ones back 1-5 s (its per-process WebSocket throttle). */
   knownMs?: number;
@@ -49,7 +52,7 @@ export class Client {
   private unpaired?: { port: number };
   private removed = false;
   private stopped = false;
-  private o: Required<Omit<Options, "onState">> & { onState?: (s: State) => void };
+  private o: Required<Omit<Options, "onState" | "api">> & Pick<Options, "onState" | "api">;
 
   constructor(o: Options) {
     this.o = {
@@ -70,6 +73,20 @@ export class Client {
 
   private async tokens(): Promise<Record<string, string>> {
     return (await this.o.store.get("tokens")) ?? {};
+  }
+
+  /** Token and pairing key of one instance always go together. */
+  private async forget(instance: string): Promise<void> {
+    for (const name of ["tokens", "keys"]) {
+      const all = (await this.o.store.get(name)) ?? {};
+      delete all[instance];
+      await this.o.store.set(name, all);
+    }
+  }
+
+  /** Whether the connected app gave this browser a key, so that cookies can be sent. */
+  async hasKey(): Promise<boolean> {
+    return !!this.instance && !!(await this.o.store.get("keys"))?.[this.instance];
   }
 
   private async open(port: number, ms: number): Promise<{ ws: WebSocket; hello: HelloOk } | null> {
@@ -133,9 +150,8 @@ export class Client {
         await this.raw(r.ws, { type: "auth", token }, this.o.requestMs);
       } catch (e) {
         if (e instanceof WireError && e.code === "bad_token") {
-          // wipe only the token this instance rejected; another instance may still know its own
-          delete tokens[r.hello.instance];
-          await this.o.store.set("tokens", tokens);
+          // wipe only what this instance rejected; another instance may still know its own
+          await this.forget(r.hello.instance);
           removed = true;
           this.unpaired ??= { port };
         } else if (e instanceof WireError && e.code === "rate_limited") {
@@ -191,10 +207,8 @@ export class Client {
     for (const p of this.pending.values()) { clearTimeout(p.timer); p.reject(new WireError("offline")); }
     this.pending.clear();
     if (code === 4403 && this.instance) {
-      // revoked in the app: forget this instance's token only
-      const t = await this.tokens();
-      delete t[this.instance];
-      await this.o.store.set("tokens", t);
+      // revoked in the app: forget this instance only
+      await this.forget(this.instance);
       this.removed = true;
       await this.o.store.set("removed", true);
       this.unpaired = this.port === undefined ? undefined : { port: this.port };
@@ -238,6 +252,10 @@ export class Client {
       const tokens = await this.tokens();
       tokens[r.hello.instance] = f.token;
       await this.o.store.set("tokens", tokens);
+      const keys = (await this.o.store.get("keys")) ?? {};
+      // an older app sends none
+      if (typeof f.key === "string") keys[r.hello.instance] = f.key; else delete keys[r.hello.instance];
+      await this.o.store.set("keys", keys);
       await this.o.store.set("port", target.port);
       this.adopt(r.ws, r.hello, target.port);
     } catch (e) {
@@ -246,7 +264,7 @@ export class Client {
     }
   }
 
-  /** Unpair in the app (best effort), forget this instance's token and drop the connection. */
+  /** Unpair in the app (best effort), forget this instance's token and key and drop the connection. */
   async disconnect(): Promise<void> {
     if (this.state === "ready") await this.request({ type: "unpair" }).catch(() => undefined);
     // detach first: the app closes with 4403 after unpairing, and onClose must not take that for a revocation
@@ -256,11 +274,7 @@ export class Client {
     clearTimeout(this.reconnect);
     this.reconnect = undefined;
     ws?.close();
-    if (this.instance) {
-      const t = await this.tokens();
-      delete t[this.instance];
-      await this.o.store.set("tokens", t);
-    }
+    if (this.instance) await this.forget(this.instance);
     this.unpaired = this.port === undefined ? undefined : { port: this.port };
     this.removed = false;
     await this.o.store.set("removed", false);
@@ -291,10 +305,27 @@ export class Client {
     return p;
   }
 
-  async add(url: string, preset: string | null, start = true): Promise<Added> {
+  /** The `cookies` field of an add, or undefined: cookie trouble never stops a download. Logs no values and no error messages. */
+  private async cookies(url: string, tabId: number): Promise<string | undefined> {
+    const skip = (why: string) => { console.warn(`ytdlpd: cookies not sent (${why})`); return undefined; };
+    try {
+      const key = (await this.o.store.get("keys"))?.[this.instance!];
+      if (!key) return skip("no key, pair again");
+      const text = await cookieText(this.o.api!, url, tabId);
+      if (!text) return undefined;
+      if (new TextEncoder().encode(text).length > MAX_TEXT) return skip("too large");
+      return await seal(text, url, key);
+    } catch (e) {
+      return skip(e instanceof Error || e instanceof DOMException ? e.name : "error");
+    }
+  }
+
+  /** `tabId`: the clicked tab, when its cookies should go along. */
+  async add(url: string, preset: string | null, start = true, tabId?: number): Promise<Added> {
     url = fixUrl(url);
     await this.ready();
-    return (await this.request({ type: "add", url, preset, start })) as unknown as Added;
+    const cookies = tabId === undefined || !this.o.api ? undefined : await this.cookies(url, tabId);
+    return (await this.request({ type: "add", url, preset, start, cookies })) as unknown as Added;
   }
 
   /** Stop all timers and close (tests, teardown). */
