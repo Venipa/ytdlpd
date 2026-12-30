@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<!-- The picture of the window that opens from the .dmg: the app icon (icons/ytdlpd/icon.svg), as big as
+     the window. Finder writes the names of the two icons in black, so both stand on the arrow.
+     Lower than the window (600): Finder's title bar takes a different height on every macOS.
+     Render window.png and window@2x.png after a change, with any headless Chromium:
+       chrome-headless-shell -force-device-scale-factor=1 -window-size=480,700 -screenshot=window.png window.html
+       chrome-headless-shell -force-device-scale-factor=2 -window-size=480,700 -screenshot=window@2x.png window.html
+     The icons are placed by scripts/dmg.py. -->
+<html lang="en">
+<meta charset="utf-8">
+<title>ytdlpd.dmg</title>
+<style>
+  @font-face { font-family: Plex; src: url(../../fonts/IBMPlexSans-SemiBold.ttf) }
+  body { margin: 0 }
+  svg { display: block }
+  text { font: 20px Plex; text-anchor: middle }
+</style>
+<svg width="480" height="700" viewBox="0 0 480 700">
+  <defs>
+    <linearGradient id="ground" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="288" y2="600">
+      <stop offset="0" stop-color="#2E2A23"/>
+      <stop offset="1" stop-color="#15130F"/>
+    </linearGradient>
+    <pattern id="lines" width="480" height="52" patternUnits="userSpaceOnUse">
+      <path d="M0 51.5H480" stroke="#ECE5D8" stroke-opacity=".07"/>
+    </pattern>
+  </defs>
+  <rect width="480" height="700" fill="url(#ground)"/>
+  <rect width="480" height="700" fill="url(#lines)"/>
+  <path d="M164 0H316V322H164Z" fill="#ECE5D8"/>
+  <path d="M62 318H418L240 496Z" fill="#ECE5D8" stroke="#ECE5D8" stroke-width="26" stroke-linejoin="round"/>
+  <rect x="92" y="538" width="296" height="22" rx="11" fill="#E9A23B"/>
+  <text x="240" y="236" fill="#1D1A15">Drag down<tspan x="240" dy="25">to install</tspan></text>
+</svg>
+</html>

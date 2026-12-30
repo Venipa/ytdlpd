@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Builds ytdlpd.app (+ dmg) for the host mac arch. Untested by the author: run on a mac, report problems.
 # Usage: scripts/package-macos.sh [out-dir]
+# Needs: rustup, bun, Xcode command line tools, python3 3.11 or later (only to lay out the dmg).
 # Env: CODESIGN_IDENTITY (default "-" = ad-hoc; use "Developer ID Application: ..." for distribution),
 #      NOTARY_PROFILE (optional notarytool keychain profile; submits and staples the dmg when set).
 #      or APPLE_API_KEY (.p8 path) + APPLE_API_KEY_ID + APPLE_API_ISSUER (App Store Connect API key) to notarise.
@@ -75,17 +76,12 @@ codesign --verify --strict --verbose=2 "$app"
 
 dmg="$out/ytdlpd-$version-macos-$arch.dmg"
 rm -f "$dmg"
-stage="$(mktemp -d)"
-cp -R "$app" "$stage/"
-ln -s /Applications "$stage/Applications"
-# hosted runners now and then answer "Resource busy" while something still holds the volume
-for try in 1 2 3 4 5; do
-  hdiutil create -volname ytdlpd -srcfolder "$stage" -ov -format UDZO "$dmg" && break
-  [ "$try" = 5 ] && exit 1
-  echo "hdiutil create failed, retrying in $((try * 5))s"
-  sleep $((try * 5))
-done
-rm -rf "$stage"
+# the window people drag the app in: scripts/dmg.py
+venv="$(mktemp -d)"
+python3 -m venv "$venv"
+"$venv/bin/pip" install --quiet --disable-pip-version-check --require-hashes --only-binary=:all: -r scripts/dmg-requirements.txt
+"$venv/bin/dmgbuild" -s scripts/dmg.py -D app="$app" ytdlpd "$dmg"
+rm -rf "$venv"
 [ "$id" != "-" ] && codesign --force --timestamp --sign "$id" "$dmg"
 if [ -n "${NOTARY_PROFILE:-}" ]; then
   xcrun notarytool submit "$dmg" --keychain-profile "$NOTARY_PROFILE" --wait
