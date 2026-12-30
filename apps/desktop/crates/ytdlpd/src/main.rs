@@ -8,6 +8,8 @@ mod http;
 mod platform;
 mod portable;
 mod selftest;
+#[cfg(windows)]
+mod setup;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -148,7 +150,7 @@ fn main() -> ExitCode {
         }
     );
     #[cfg(windows)]
-    if let Some(code) = apply::dispatch() {
+    if let Some(code) = setup::dispatch().or_else(apply::dispatch) {
         return code;
     }
     let mut args = Args::parse();

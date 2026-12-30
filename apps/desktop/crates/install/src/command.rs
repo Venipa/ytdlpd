@@ -19,6 +19,8 @@ pub struct Command {
     pub progress: Option<PathBuf>,
     /// `/DESKTOPICON=1`
     pub desktop: bool,
+    /// `/EXTRACT="..."`: only write the files there, for the packaging's check.
+    pub extract: Option<PathBuf>,
 }
 
 /// Reads a whole command line, the program's own name included, the way Inno does: a quote only
@@ -37,6 +39,7 @@ pub fn parse(line: &[u16]) -> Command {
             "/CURRENTUSER" => command.all = Some(false),
             "/DIR" => command.dir = path(),
             "/LOG" => command.log = path(),
+            "/EXTRACT" => command.extract = path(),
             "/PROGRESS" => command.progress = path(),
             "/DESKTOPICON" => command.desktop = value == [u16::from(b'1')],
             _ => {}

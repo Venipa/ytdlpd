@@ -7190,6 +7190,7 @@ version = "1.1.1"
 dependencies = [
  "bridge",
  "domain",
+ "futures",
  "gpui",
  "i18n",
  "icons",
@@ -8332,6 +8333,7 @@ dependencies = [
  "serde_json",
  "state",
  "storage",
+ "tempfile",
  "tokio",
  "tray-icon",
  "ui",

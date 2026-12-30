@@ -43,9 +43,9 @@ cargo run -p ytdlpd -- --demo mixed    # demo data, no real downloads
 
 ## Local release builds
 
-From the repository root; the installer lands in `apps/desktop/dist/`.
+From the repository root; the result lands in `apps/desktop/dist/`.
 
-- **Windows x64**: `bun run release:win` builds the release exe, stages it with the Python runtime, runs `--self-test` on the staged copy and writes `ytdlpd-<version>-windows-x64-setup.exe`. Needs Inno Setup 6 (`winget install JRSoftware.InnoSetup`).
+- **Windows x64**: `bun run release:win` builds the release exe, stages it with the Python runtime, runs `--self-test` on the staged copy and writes `ytdlpd-<version>-windows-x64-setup.exe`. The setup is part of this repository, so no installer tool is needed.
 - **macOS arm64** (on an Apple silicon Mac): `bun run release:mac` builds `ytdlpd.app` and `ytdlpd-<version>-macos-arm64.dmg`, ad-hoc signed, and runs `--self-test`. Set `CODESIGN_IDENTITY` and `NOTARY_PROFILE` for a signed, notarised build.
 - **Linux**: `bash apps/desktop/scripts/package-linux.sh` builds an AppImage for the host architecture.
 

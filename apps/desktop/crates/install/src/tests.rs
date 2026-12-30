@@ -226,15 +226,26 @@ fn a_damaged_or_cut_payload_changes_nothing() {
         bad[at] ^= 0x40;
         broken.push(bad);
     }
-    for bad in broken {
+    for bad in &broken {
         let done =
-            Packed::read(&bad).and_then(|p| install(&fake.pc, &p, &fake.req("app"), &mut |_| {}));
+            Packed::read(bad).and_then(|p| install(&fake.pc, &p, &fake.req("app"), &mut |_| {}));
         // a flipped bit in the compressed stream may leave the content as it was
         if done.is_err() {
             assert!(read_tree(&fake.path("app")) == old_tree());
         } else {
             assert!(read_tree(&fake.path("app")) == new_tree());
             fake.setup(&old_tree(), "1.0.0", &fake.req("app")).unwrap();
+        }
+    }
+    // nothing there before: a failed run leaves no folder behind
+    let fresh = fake.path("fresh");
+    for bad in &broken {
+        let done =
+            Packed::read(bad).and_then(|p| install(&fake.pc, &p, &fake.req("fresh"), &mut |_| {}));
+        if done.is_err() {
+            assert!(!fresh.exists());
+        } else {
+            fs::remove_dir_all(&fresh).unwrap();
         }
     }
 }
@@ -470,6 +481,11 @@ fn the_setup_tells_windows() {
         value("UninstallString").unwrap(),
         format!("\"{}\" --uninstall", exe.display())
     );
+    // what winget and company tools run: no window, the data stays
+    assert_eq!(
+        value("QuietUninstallString").unwrap(),
+        format!("\"{}\" --uninstall --quiet", exe.display())
+    );
     assert_eq!(value("DisplayIcon").unwrap(), exe.display().to_string());
     let installed = fake.pc.at(&dir).unwrap();
     assert!(!installed.all);
@@ -564,11 +580,12 @@ fn an_inno_copy_is_taken_over() {
     assert!(!names.contains(&"unins000.msg".into()));
     // not the one the entry named: somebody else's
     assert!(names.contains(&"unins001.exe".into()) && names.contains(&"mine.txt".into()));
-    for gone in [
-        "QuietUninstallString",
-        "Inno Setup: App Path",
-        "Inno Setup: Icon Group",
-    ] {
+    let quiet = root.text(&entry, "QuietUninstallString").unwrap();
+    assert!(
+        quiet.ends_with(r#"ytdlpd.exe" --uninstall --quiet"#),
+        "{quiet}"
+    );
+    for gone in ["Inno Setup: App Path", "Inno Setup: Icon Group"] {
         assert_eq!(root.text(&entry, gone), None, "{gone}");
     }
 }
@@ -777,6 +794,7 @@ fn the_update_cards_command_line_of_1_1_1() {
                 log: Some(r"C:\Users\A B\AppData\Local\ytdlpd\updates\setup.log".into()),
                 progress: Some(r"C:\Users\A B\AppData\Local\ytdlpd\updates\setup.progress".into()),
                 desktop: false,
+                extract: None,
             }
         );
     }
@@ -801,4 +819,28 @@ fn the_rest_of_the_command_line() {
         line(r#""C:\a b\s.exe" /DIR=C:\x /DESKTOPICON=0"#).dir,
         Some(r"C:\x".into())
     );
+}
+
+#[test]
+fn the_packaging_can_ask_for_the_files_alone() {
+    let line: Vec<u16> = r#"s.exe /VERYSILENT /EXTRACT="C:\a b\c""#.encode_utf16().collect();
+    assert_eq!(parse(&line).extract, Some(r"C:\a b\c".into()));
+}
+
+#[test]
+fn a_folder_goes_after_its_program_has_ended() {
+    let base = tempfile::tempdir().unwrap();
+    // signs that mean something to cmd
+    let folder = base.path().join("a & b %TEMP% ^ !x! (1)");
+    fs::create_dir_all(folder.join("in")).unwrap();
+    fs::write(folder.join("in").join("file"), "x").unwrap();
+    fs::write(base.path().join("stays"), "x").unwrap();
+    crate::system::delete_later(&folder).unwrap();
+    assert!(folder.exists(), "not at once");
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while folder.exists() && std::time::Instant::now() < end {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert!(!folder.exists());
+    assert!(base.path().join("stays").exists());
 }

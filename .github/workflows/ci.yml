@@ -79,6 +79,75 @@ jobs:
       # libs, bins and tests only: the other examples are checked by clippy on the other jobs, not linked here
       - run: cargo test --workspace --locked --lib --bins --tests
 
+  # the app's own setup on a clean machine, under the names of a release: an install for everyone
+  # needs an administrator, which a runner is and the developer's PC must not be asked for
+  setup-windows:
+    name: setup (windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: rust toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop
+          key: setup-windows
+          # only master runs refresh the cache; PRs reuse it
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+      - uses: oven-sh/setup-bun@v2
+      - run: pwsh scripts/package-windows.ps1 -Arch x64
+      - name: over Inno's 1.1.0, then a fresh install
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:GITHUB_ACTIONS) { throw 'this installs under the real names: runners only' }
+          function Run($exe, [string[]]$with) {
+            $p = Start-Process -FilePath $exe -ArgumentList $with -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "$exe $with ended with $($p.ExitCode)" }
+          }
+          function Gone([string[]]$paths) {
+            foreach ($i in 1..60) {
+              $left = @($paths | Where-Object { Test-Path $_ })
+              if (-not $left) { return }
+              Start-Sleep 1
+            }
+            throw "still there: $left"
+          }
+          function Check($hive, $dir, $version) {
+            $entry = Get-ItemProperty "${hive}:\$key"
+            if ($entry.DisplayVersion -ne $version) { throw "version $($entry.DisplayVersion), expected $version" }
+            if ($entry.InstallLocation.TrimEnd('\') -ne $dir) { throw "installed in $($entry.InstallLocation)" }
+            if (@(Get-ChildItem $dir -Filter 'unins*')) { throw 'Inno files are left' }
+            Run "$dir\ytdlpd.exe" '--self-test'
+          }
+          $key = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{6B1C0E52-3D54-4E0B-9F7A-5A7C3C0F9E21}_is1'
+          $new = (Get-Item dist/ytdlpd-*-windows-x64-setup.exe).FullName
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          gh release download v1.1.0 --repo $env:GITHUB_REPOSITORY -p 'ytdlpd-1.1.0-windows-x64-setup.exe' -O "$env:RUNNER_TEMP\inno.exe"
+          if ($LASTEXITCODE) { throw 'cannot download 1.1.0' }
+
+          $all = "$env:ProgramFiles\ytdlpd"
+          Run "$env:RUNNER_TEMP\inno.exe" '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/ALLUSERS'
+          if ((Get-ItemProperty "HKLM:\$key").DisplayVersion -ne '1.1.0') { throw '1.1.0 did not install' }
+          # the update card's switches, as 1.1.x sends them
+          Run $new '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/ALLUSERS', "/DIR=`"$all`"", "/LOG=`"$env:RUNNER_TEMP\setup.log`"", "/PROGRESS=`"$env:RUNNER_TEMP\setup.progress`""
+          Check HKLM $all $version
+          if (Test-Path "HKCU:\$key") { throw 'a second entry' }
+          if ((Get-Content "$env:RUNNER_TEMP\setup.progress")[-1] -ne '100') { throw 'the progress did not end at 100' }
+          Run "$all\ytdlpd.exe" '--uninstall', '--quiet'
+          Gone "HKLM:\$key", $all, "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\ytdlpd"
+
+          $mine = "$env:LOCALAPPDATA\Programs\ytdlpd"
+          Run $new '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER'
+          Check HKCU $mine $version
+          if (Test-Path "HKLM:\$key") { throw 'a second entry' }
+          Run "$mine\ytdlpd.exe" '--uninstall', '--quiet'
+          Gone "HKCU:\$key", $mine, "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\ytdlpd", 'HKCU:\Software\Classes\ytdlpd'
+          # the copies the removals ran from
+          Gone "$env:ProgramFiles\ytdlpd-remove-*", "$env:TEMP\ytdlpd-remove-*"
+
   clippy-macos:
     name: clippy (macos)
     runs-on: macos-15

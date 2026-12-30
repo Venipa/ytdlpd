@@ -20,6 +20,7 @@ pub struct Checkbox {
     base: Stateful<Div>,
     checked: bool,
     disabled: bool,
+    tab_stop: bool,
     label: Option<SharedString>,
     /// What a screen reader calls the checkbox in place of its label.
     name: Option<SharedString>,
@@ -36,6 +37,7 @@ impl Checkbox {
             id,
             checked,
             disabled: false,
+            tab_stop: false,
             label: None,
             name: None,
             on_click: None,
@@ -56,6 +58,13 @@ impl Checkbox {
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// Makes the box a Tab stop with the focus ring, for one that stands alone in a dialog. A box
+    /// in a list row leaves the keyboard to the row.
+    pub fn tab_stop(mut self) -> Self {
+        self.tab_stop = true;
         self
     }
 
@@ -87,6 +96,7 @@ impl RenderOnce for Checkbox {
             mut base,
             checked,
             disabled,
+            tab_stop,
             label,
             name,
             on_click,
@@ -117,6 +127,9 @@ impl RenderOnce for Checkbox {
             ),
         };
 
+        if tab_stop && !disabled {
+            base = crate::focus::focusable(base, &id, window, cx);
+        }
         let movement = window.use_keyed_state((id, "movement"), cx, |_, _| Movement::new(checked));
         let animates = movement.update(cx, |movement, _| movement.turning(checked));
         let mark = svg()

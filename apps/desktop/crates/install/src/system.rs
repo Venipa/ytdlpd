@@ -2,12 +2,15 @@
 //! shortcuts and the link scheme.
 use std::io;
 use std::os::windows::ffi::OsStringExt as _;
+use std::os::windows::process::CommandExt as _;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use windows_sys::Win32::System::Com::CoTaskMemFree;
+use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 use windows_sys::Win32::UI::Shell::{
     FOLDERID_CommonPrograms, FOLDERID_Desktop, FOLDERID_LocalAppData, FOLDERID_ProgramFiles,
-    FOLDERID_Programs, FOLDERID_PublicDesktop, SHGetKnownFolderPath,
+    FOLDERID_Programs, FOLDERID_PublicDesktop, FOLDERID_System, SHGetKnownFolderPath,
 };
 
 pub use crate::reg::Root;
@@ -145,6 +148,10 @@ impl Pc {
             ("DisplayIcon", &shown),
             ("InstallLocation", &dir.display().to_string()),
             ("UninstallString", &format!("\"{shown}\" --uninstall")),
+            (
+                "QuietUninstallString",
+                &format!("\"{shown}\" --uninstall --quiet"),
+            ),
             (FILES, &files.join("|")),
         ] {
             root.set(&entry, name, value)?;
@@ -189,7 +196,6 @@ impl Pc {
         for name in root.values(&entry) {
             if name.starts_with("Inno Setup")
                 || [
-                    "QuietUninstallString",
                     "MajorVersion",
                     "MinorVersion",
                     "VersionMajor",
@@ -231,6 +237,25 @@ impl Pc {
     pub(crate) fn unlist(&self, all: bool) -> io::Result<()> {
         self.root(all).delete(&self.entry())
     }
+}
+
+/// Deletes `folder` a few seconds from now, when this process has ended: a running program cannot
+/// delete itself. Nothing shows.
+pub fn delete_later(folder: &Path) -> io::Result<()> {
+    crate::guard(folder);
+    let system = known(&FOLDERID_System);
+    let ping = system.join("PING.EXE");
+    // the path goes in through a variable read late, so no sign in it means anything to cmd
+    Command::new(system.join("cmd.exe"))
+        .raw_arg(format!(
+            "/d /v:on /c \"\"{}\" -n 4 127.0.0.1 >nul & rmdir /s /q \"!YTDLPD_GONE!\"\"",
+            ping.display()
+        ))
+        .env("YTDLPD_GONE", folder)
+        .current_dir(&system)
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()?;
+    Ok(())
 }
 
 /// The `uninsNNN.exe` in `dir` that an Inno entry's command names.

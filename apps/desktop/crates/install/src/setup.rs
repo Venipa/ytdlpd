@@ -136,6 +136,14 @@ pub fn closed(dir: &Path, names: &[String]) -> Result<(), Fault> {
     Ok(())
 }
 
+struct Made(PathBuf);
+
+impl Drop for Made {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir(&self.0);
+    }
+}
+
 /// Puts `packed` on the PC and tells Windows. Returns the install folder. `progress` hears percent.
 pub fn install(
     pc: &Pc,
@@ -152,6 +160,8 @@ pub fn install(
     }
     crate::guard(&dir);
     crate::step()?;
+    // a run that fails takes the folder it made with it; one with anything in it stays
+    let _made = (!dir.exists()).then(|| Made(dir.clone()));
     fs::create_dir_all(&dir)?;
     place::recover(&dir)?;
     let coming = packed.top();

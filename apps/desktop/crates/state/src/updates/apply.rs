@@ -1,5 +1,5 @@
 //! The Windows update card's work, run by a copy of the exe outside the install folder: waits for
-//! the app to exit, runs the Inno installer and reports its progress.
+//! the app to exit, runs the setup and reports its progress.
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
@@ -194,7 +194,7 @@ impl Plan {
 }
 
 /// The newest whole line; Setup may be halfway through writing the next.
-fn last_percent(text: &str) -> Option<u8> {
+pub fn last_percent(text: &str) -> Option<u8> {
     let whole = &text[..text.rfind('\n')?];
     let last: u8 = whole.lines().last()?.trim().parse().ok()?;
     Some(last.min(100))

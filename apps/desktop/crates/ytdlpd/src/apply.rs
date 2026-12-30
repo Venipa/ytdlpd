@@ -1,5 +1,6 @@
 //! The update card: a small window without a title bar that installs a downloaded update and opens
 //! the app again (`--apply-update`, started by `state::updates` from a copy of the exe).
+use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -13,7 +14,7 @@ use i18n::t;
 use state::updates::apply::{Failure, Plan};
 use ui::{ActiveTheme as _, Button, ProgressRule, Rule, Text, Theme};
 
-const ICON: &[u8] =
+pub(crate) const ICON: &[u8] =
     include_bytes!("../../../../../icons/ytdlpd/linux/hicolor/128x128/apps/ytdlpd.png");
 /// The card's size at the default text size, working and failed (with its buttons).
 const WIDTH: f32 = 380.;
@@ -30,20 +31,36 @@ pub fn dispatch() -> Option<ExitCode> {
 }
 
 fn open(plan: Plan, cx: &mut App) {
+    show((WIDTH, WORKING), None, cx, |window, cx| {
+        Card::new(plan, window, cx)
+    });
+}
+
+/// Opens the one small window of this process (the update card, the setup's windows): no title bar
+/// of Windows, not resizable, the user's theme, and quitting with it. `size` is at the default text
+/// size.
+pub(crate) fn show<V: Render>(
+    (width, height): (f32, f32),
+    data_dir: Option<&Path>,
+    cx: &mut App,
+    build: impl FnOnce(&mut Window, &mut Context<V>) -> V + 'static,
+) -> bool {
     if let Err(error) = crate::assets::Assets.load_fonts(cx) {
         log::error!("updates: cannot load bundled fonts: {error:#}");
     }
     i18n::set(i18n::resolve(i18n::AUTO));
     ui::motion::apply(Default::default(), Default::default(), cx);
-    // shortcut: an app started with --data-dir shows the default theme here, put the dir in the plan if that matters
-    let file = storage::Paths::resolve(None).settings_file();
+    // shortcut: an app started with --data-dir shows the default theme on the update card, put the dir in the plan if that matters
+    let file = storage::Paths::resolve(data_dir).settings_file();
     let settings = domain::Settings::load(&file, &Default::default()).settings;
     let mut look = views::look_of(&settings, None);
     (look.transparent, look.blur, look.blur_window) = (false, false, false);
     Theme::init(look, &views::overrides_of(&settings, None), cx);
+    cx.bind_keys(input::bindings());
+    cx.on_action(|_: &input::Quit, cx| cx.quit());
     cx.on_window_closed(|cx, _| cx.quit()).detach();
     let scale = cx.theme().font_size / px(12.);
-    let bounds = Bounds::centered(None, size(px(WIDTH * scale), px(WORKING * scale)), cx);
+    let bounds = Bounds::centered(None, size(px(width * scale), px(height * scale)), cx);
     let opened = cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -59,14 +76,18 @@ fn open(plan: Plan, cx: &mut App) {
         },
         |window, cx| {
             views::apply_window(window, cx);
-            cx.new(|cx| Card::new(plan, window, cx))
+            cx.new(|cx| build(window, cx))
         },
     );
-    if let Err(error) = opened {
-        log::error!("updates: cannot open the update window: {error:#}");
-        cx.quit();
-    }
     cx.activate(true);
+    match opened {
+        Ok(_) => true,
+        Err(error) => {
+            log::error!("updates: cannot open the window: {error:#}");
+            cx.quit();
+            false
+        }
+    }
 }
 
 struct Card {

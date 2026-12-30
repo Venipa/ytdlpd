@@ -30,6 +30,7 @@ mod windows {
     use install::system::Pc;
     use install::{Fault, rights};
     use windows_sys::Win32::System::Environment::GetCommandLineW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
 
     fn line() -> Vec<u16> {
         // SAFETY: the command line of this process, NUL terminated and never freed.
@@ -45,12 +46,38 @@ mod windows {
         let command = parse(&line);
         let done = match command.quiet {
             true => quiet(&command, &line),
-            false => by_hand(),
+            // nobody reads an exit code here, and the window may never have shown
+            false => by_hand().inspect_err(say),
         };
         done.unwrap_or_else(|fault| {
             note(command.log.as_deref(), &format!("failed: {fault}"));
             fault.code()
         })
+    }
+
+    /// The one thing this exe shows itself: why the setup window did not come.
+    fn say(fault: &Fault) {
+        let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+        let text = wide(&format!("ytdlpd could not be installed: {fault}."));
+        let title = wide("ytdlpd Setup");
+        // SAFETY: both strings are NUL terminated and outlive the call
+        unsafe {
+            MessageBoxW(
+                std::ptr::null_mut(),
+                text.as_ptr(),
+                title.as_ptr(),
+                MB_OK | MB_ICONERROR,
+            )
+        };
+    }
+
+    /// The setup window ends with 0 or 1, the setup it runs with a [`Fault::code`]. Anything else
+    /// is a program that did not start or died.
+    fn window_end(code: Option<i32>) -> Result<i32, Fault> {
+        match code {
+            Some(code @ 0..=6) => Ok(code),
+            _ => Err(Fault::Folder("ytdlpd.exe did not start")),
+        }
     }
 
     /// One line at the end of the file, if one was named.
@@ -65,6 +92,10 @@ mod windows {
     fn quiet(command: &Command, line: &[u16]) -> Result<i32, Fault> {
         let pc = Pc::real();
         let packed = Packed::mine()?;
+        if let Some(folder) = &command.extract {
+            packed.unpack(folder, &|_| true, &mut |_, _| {})?;
+            return Ok(0);
+        }
         let request = Request {
             all: command.all,
             dir: command.dir.clone(),
@@ -124,6 +155,21 @@ mod windows {
             .arg(&me)
             .status();
         let _ = fs::remove_dir_all(&folder);
-        Ok(status?.code().unwrap_or(1))
+        window_end(status?.code())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn a_window_that_never_came_is_said() {
+            assert!(matches!(window_end(Some(0)), Ok(0)));
+            assert!(matches!(window_end(Some(1)), Ok(1)));
+            // no window, a panic, a missing library, killed
+            for code in [Some(100), Some(101), Some(-1073741515), None] {
+                assert!(window_end(code).is_err(), "{code:?}");
+            }
+        }
     }
 }

@@ -37,7 +37,7 @@ Depth (still v1)
 20. Tray and minimise to tray; OS notifications on finish and failure.
 21. Clipboard watch (read only; prompts; auto-add is opt-in).
 22. maple JSON themes; compact mode.
-23. Installers: Windows (Inno), macOS (dmg), Linux (AppImage).
+23. Installers: Windows (own setup), macOS (dmg), Linux (AppImage).
 
 ## v2
 App self-updater, ytdlp-ejs in-process JavaScript provider, curl_cffi impersonation, scheduled and subscribed channels, per-site and user-defined presets, browser extension, cobalt API backend (extend site support beyond yt-dlp).

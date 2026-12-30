@@ -43,9 +43,12 @@ jobs:
             libx11-dev libxcb1-dev libxcursor-dev libxi-dev \
             libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
             libvulkan-dev libdbus-1-dev
-      - name: inno setup
-        if: runner.os == 'Windows'
-        run: choco install innosetup -y --no-progress
+      # a setup built with the test names would not meet the installed ytdlpd
+      - name: no test names in a release
+        shell: bash
+        working-directory: .
+        run: |
+          if [ -n "${YTDLPD_SETUP_KIND:-}" ]; then echo "YTDLPD_SETUP_KIND must not be set for a release"; exit 1; fi
       # a tag push builds that version: vX.Y.Z becomes the workspace version (Cargo.toml and the
       # workspace crates in Cargo.lock, so --locked still holds); the packaging scripts read it from there
       - name: version from tag

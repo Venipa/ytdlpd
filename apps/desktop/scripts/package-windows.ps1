@@ -1,10 +1,10 @@
-# Builds the Windows portable zip and installer: release exe + shipped python runtime -> zip, Inno Setup.
-# Usage: pwsh scripts/package-windows.ps1 [-Arch x64|arm64] [-Out <dir>] [-Iscc <path>] [-SkipBuild]
-# Needs: rustup, bun, Inno Setup 6 (ISCC.exe on PATH or in %LOCALAPPDATA%\Programs\Inno Setup 6 / Program Files).
+# Builds the Windows portable zip and setup: release exe + shipped python runtime -> zip, and the
+# same files packed into the app's own setup (crates/install).
+# Usage: pwsh scripts/package-windows.ps1 [-Arch x64|arm64] [-Out <dir>] [-SkipBuild]
+# Needs: rustup, bun.
 param(
   [ValidateSet('x64', 'arm64')][string]$Arch = 'x64',
   [string]$Out,
-  [string]$Iscc,
   [switch]$SkipBuild
 )
 $ErrorActionPreference = 'Stop'
@@ -26,12 +26,19 @@ try {
     cargo build -p ytdlpd --release --locked --target $triple
     if ($LASTEXITCODE) { throw 'cargo build failed' }
   }
+  # the setup's own program runs before anything is unpacked, so it brings the C runtime along
+  $flags = $env:RUSTFLAGS
+  $env:RUSTFLAGS = "$flags -C target-feature=+crt-static".Trim()
+  try {
+    cargo build -p install --bin ytdlpd-setup --release --locked --target $triple
+    if ($LASTEXITCODE) { throw 'cargo build of the setup failed' }
+  } finally { $env:RUSTFLAGS = $flags }
 } finally { Pop-Location }
 
 $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $desktop 'target' }
 $rel = Join-Path $target "$triple\release"
 if (-not (Test-Path (Join-Path $rel 'ytdlpd.exe'))) { $rel = Join-Path $target 'release' } # host build without --target
-# a stale or half-removed stage would mix old files into the installer: fail loudly instead
+# a stale or half-removed stage would mix old files into the setup: fail loudly instead
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory -Force $stage | Out-Null
 Copy-Item (Join-Path $rel 'ytdlpd.exe') $stage
@@ -46,7 +53,7 @@ $selftest = Start-Process -FilePath (Join-Path $stage 'ytdlpd.exe') -ArgumentLis
 if ($selftest.ExitCode -ne 0) { throw "self-test of the staged tree failed (exit $($selftest.ExitCode))" }
 
 # portable: a copy of the stage plus the marker that keeps all data beside the exe. Never the stage
-# itself: the marker must not reach the installer
+# itself: the marker must not reach the setup
 $portable = Join-Path $Out "portable-windows-$Arch"
 if (Test-Path $portable) { Remove-Item $portable -Recurse -Force }
 $top = Join-Path $portable "ytdlpd-$version"
@@ -66,13 +73,21 @@ Remove-Item $check -Recurse -Force
 if ($selftest.ExitCode -ne 0) { throw "self-test of the unpacked zip failed (exit $($selftest.ExitCode))" }
 Write-Host "portable: $zip"
 
-if (-not $Iscc) {
-  $Iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
-  if (-not $Iscc) {
-    $Iscc = @("$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe", "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
-  }
-}
-if (-not $Iscc) { throw 'ISCC.exe not found: install Inno Setup 6 or pass -Iscc' }
-& $Iscc "/DStage=$stage" "/DVersion=$version" "/DArch=$Arch" "/DOut=$Out" (Join-Path $PSScriptRoot 'inno\ytdlpd.iss')
-if ($LASTEXITCODE) { throw 'ISCC failed' }
-Write-Host "installer: $(Join-Path $Out "ytdlpd-$version-windows-$Arch-setup.exe")"
+$stub = Join-Path $target "$triple\release\ytdlpd-setup.exe"
+if ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($stub)) -match '(?i)vcruntime140') { throw 'the setup program needs the C runtime' }
+$setup = Join-Path $Out "ytdlpd-$version-windows-$Arch-setup.exe"
+if (Test-Path $setup) { Remove-Item $setup -Force }
+# pack runs here, whatever machine the setup is for
+Push-Location $desktop
+try {
+  cargo run -p install --bin pack --release --locked -- $stub $stage $version $setup
+  if ($LASTEXITCODE) { throw 'packing the setup failed' }
+} finally { Pop-Location }
+# the finished setup, without installing on this PC: it writes its files out, and they must run
+$check = Join-Path ([IO.Path]::GetTempPath()) "ytdlpd-setup-check-$PID"
+$unpack = Start-Process -FilePath $setup -ArgumentList '/VERYSILENT', "/EXTRACT=`"$check`"" -Wait -PassThru
+if ($unpack.ExitCode -ne 0) { throw "the setup cannot unpack itself (exit $($unpack.ExitCode))" }
+$selftest = Start-Process -FilePath (Join-Path $check 'ytdlpd.exe') -ArgumentList '--self-test' -NoNewWindow -Wait -PassThru
+Remove-Item $check -Recurse -Force
+if ($selftest.ExitCode -ne 0) { throw "self-test of the unpacked setup failed (exit $($selftest.ExitCode))" }
+Write-Host ("setup: $setup ({0:N1} MB)" -f ((Get-Item $setup).Length / 1MB))
