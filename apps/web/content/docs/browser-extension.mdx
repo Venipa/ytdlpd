@@ -36,6 +36,8 @@ To use it in private windows, allow the extension there in its details page (**A
 2. Choose **Pair a browser**. The app shows an 8-digit code, valid for 2 minutes and good for one browser.
 3. Click the ytdlpd icon in the browser toolbar, type the code and choose **Connect**.
 
+A browser paired with an older version sends no cookies until you pair it again: choose **Disconnect** in the popup, then pair with a new code.
+
 **Paired browsers** lists each browser with a dot: green while it is connected, red with the time it was last seen. **Remove** signs it out at once; it has to pair again.
 
 The button works while ytdlpd runs, including from the tray (see **Close to tray** in [General](/docs/settings#general)). When the app starts later, the extension finds it again by itself.
@@ -60,14 +62,35 @@ To hide the button, right-click it and choose **Hide on this page** or **Hide on
 - **Download this page**: sends the tab to ytdlpd, also for pages without a visible video, when yt-dlp supports them.
 - **Show button on videos**: the switch for every site in this browser.
 - **Show on links**: the button on thumbnails and large links.
+- **Send sign-in cookies**: see [Sign-in cookies](#sign-in-cookies). On by default; it says **Pair again to use this** when the browser has to be paired again first.
 - **Disconnect**: forgets the pairing in this browser. The app lists it until you **Remove** it there.
+
+## Sign-in cookies
+
+With **Send sign-in cookies** on, a download you start from the extension can use your sign-in, so private, members-only and age-restricted videos work without setting up [cookies](/docs/settings#cookies) in the app.
+
+- **What is sent:** the cookies your browser would send to the link you click, and no other site's. A `youtu.be` link gets your `youtube.com` cookies. A private window or a Firefox container sends its own cookies, not those of your normal profile.
+- **When:** only when you click the button or **Download** in the popup. Pointing at a video or a link sends no cookies.
+- **How long they live:** ytdlpd uses them for that one download and keeps them in memory. While yt-dlp runs they are also in a file only your account can read, which is removed afterwards. They are gone when the download finishes, fails for good, is cancelled or deleted, or you quit ytdlpd. They are not saved as a cookie set, and not written to the database, settings or logs.
+- **Retries:** automatic retries, pause and resume keep them. **Try again** on a failed download, and downloads continued after a restart, do not have them: click the link in the browser again.
+- **Playlists:** when a link opens as a card in ytdlpd, everything you queue from that card uses the cookies.
+- **Cookie sets:** for the same site, the browser's cookies are used before your sets.
+- **Switch them off:** turn off **Send sign-in cookies** in the toolbar popup.
+
+If the cookies cannot be read or sent, the link is added without them.
+
+<Callout type="warn" title="Your account">
+  yt-dlp warns that a site can limit an account used with it; YouTube may even ban it. With the switch on, every download you start on YouTube uses your account, also for public videos.
+</Callout>
 
 ## Safety
 
 - ytdlpd listens only on `127.0.0.1`, port 47821 (or the next free one up to 47830), and only while **Accept links from the browser** is on. Other computers cannot reach it.
 - It accepts connections only from the ytdlpd extension; web pages are refused before they connect.
-- A pairing gives the browser its own key. The app keeps only a hash of it; the extension stores it where web pages cannot read it. In Firefox, the extension's own scripts on the page could read it too, which Chrome lets the extension prevent.
-- The extension sends page and link addresses to ytdlpd and nothing else, and nothing leaves your computer.
+- A pairing gives the browser a token to sign in with, of which the app keeps only a hash, and a key that encrypts cookies, which the app stores in a file only your account can read. So another program that answers on the port cannot read the cookies.
+- The extension stores both where web pages cannot read them. In Firefox, the extension's own scripts on the page could read them too, which Chrome lets the extension prevent.
+- The extension sends page and link addresses to ytdlpd and, for a download you start, that link's cookies. It sends nothing to anyone else.
+- It asks for the permission to read cookies and to access all websites; the second is what lets it read the cookies of the site you click on.
 
 ## When it does not connect
 
