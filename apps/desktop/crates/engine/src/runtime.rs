@@ -75,8 +75,25 @@ pub fn log_sink(level: &str, msg: &str) {
     }
 }
 
+/// Ends a line at the first cookie or `Authorization` value; with `--verbose` or `--print-traffic`
+/// yt-dlp prints them, as headers, as ffmpeg's `-cookies` or as Python values. The rest goes too: a value can span lines and be quoted in any way.
+pub(crate) fn hide_secrets(m: &str) -> std::borrow::Cow<'_, str> {
+    let lower = m.to_ascii_lowercase();
+    [
+        " -cookies",
+        "cookie:",
+        "cookie'",
+        "authorization:",
+        "authorization'",
+    ]
+    .iter()
+    .filter_map(|k| lower.find(k).map(|i| i + k.len()))
+    .min()
+    .map_or_else(|| m.into(), |end| format!("{} [hidden]", &m[..end]).into())
+}
+
 pub(crate) fn sink(level: &str, msg: &str) {
-    SINK.get().copied().unwrap_or(log_sink)(level, msg);
+    SINK.get().copied().unwrap_or(log_sink)(level, &hide_secrets(msg));
 }
 
 /// The initialised runtime, if [`init`] succeeded.
@@ -461,4 +478,42 @@ pub fn self_test(site_updates: Option<PathBuf>) -> Result<SelfTest, String> {
             _ => Ok(t),
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn log_lines_end_before_a_cookie() {
+        for (line, kept) in [
+            (
+                "[debug] ffmpeg command line: ffmpeg -y -cookies \"SID=FAKE; path=/;\r\n\" -i https://a.com/v",
+                "[debug] ffmpeg command line: ffmpeg -y -cookies [hidden]",
+            ),
+            (
+                r"send: b'GET / HTTP/1.1\r\nHost: a.com\r\nCookie: SID=FAKE\r\n\r\n'",
+                r"send: b'GET / HTTP/1.1\r\nHost: a.com\r\nCookie: [hidden]",
+            ),
+            (
+                "header: Set-Cookie: SID=FAKE; Path=/",
+                "header: Set-Cookie: [hidden]",
+            ),
+            // yt-dlp prints its options as Python values
+            (
+                "[debug] Override config: ['-v', '--add-header', 'Cookie:SID=FAKE']",
+                "[debug] Override config: ['-v', '--add-header', 'Cookie: [hidden]",
+            ),
+            (
+                "[debug] params: {'http_headers': {'Authorization': 'Bearer FAKE'}}",
+                "[debug] params: {'http_headers': {'Authorization' [hidden]",
+            ),
+            ("Authorization: Bearer FAKE", "Authorization: [hidden]"),
+        ] {
+            assert_eq!(hide_secrets(line), kept);
+        }
+        // yt-dlp's own advice names the option, it holds no value
+        let advice = "Use --cookies-from-browser or --cookies for the authentication";
+        assert_eq!(hide_secrets(advice), advice);
+    }
 }

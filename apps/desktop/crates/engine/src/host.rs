@@ -168,7 +168,7 @@ fn pump(r: impl std::io::Read + Send + 'static, tx: Sender<Event>, stderr: bool)
                 (false, Ok(ev)) => ev,
                 (stderr, _) => Event::Log {
                     level: if stderr { "stderr" } else { "stdout" }.into(),
-                    msg: line,
+                    msg: crate::runtime::hide_secrets(&line).into_owned(),
                 },
             };
             if tx.send(ev).is_err() {
@@ -264,5 +264,21 @@ impl WorkerHandle {
     pub fn wait(&mut self) -> std::io::Result<ExitStatus> {
         self.stdin = None;
         self.proc.child.wait()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn output_of_other_programs_ends_before_a_cookie() {
+        let (tx, events) = channel();
+        // aria2c writes to the worker's own stdout, past yt-dlp's logger
+        pump(&b"GET / HTTP/1.1 Cookie: SID=FAKE\n"[..], tx, false);
+        let Event::Log { msg, .. } = events.recv().unwrap() else {
+            panic!("not a log line")
+        };
+        assert_eq!(msg, "GET / HTTP/1.1 Cookie: [hidden]");
     }
 }
