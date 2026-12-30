@@ -1,6 +1,7 @@
 @import 'tailwindcss';
 @import 'fumadocs-ui/css/neutral.css';
 @import 'fumadocs-ui/css/preset.css';
+@import './hero-scene.css';
 
 /* IBM Plex, self-hosted from the desktop app's own font files (OFL). The fallbacks are Arial sized to match. */
 @font-face {
@@ -197,12 +198,18 @@ html > body[data-scroll-locked] {
   outline-offset: 2px;
 }
 .lp .hero {
-  display: grid;
-  grid-template-columns: minmax(0, 420px) minmax(0, 1fr);
-  gap: 56px;
-  align-items: center;
-  padding-top: 56px;
+  padding-top: 40px;
   padding-bottom: 56px;
+}
+.lp .hero-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 420px);
+  gap: 56px;
+  align-items: end;
+  margin-bottom: 32px;
+}
+.lp .hero-head h1 {
+  margin: 0;
 }
 .lp h1 {
   font-size: clamp(36px, 4.4vw, 52px);
@@ -227,47 +234,6 @@ html > body[data-scroll-locked] {
   color: var(--l-pencil);
   font-size: 14px;
   margin-top: 22px;
-}
-.lp .shotbox {
-  position: relative;
-  border: 1px solid var(--l-edge);
-  line-height: 0;
-  box-shadow: 0 24px 60px -30px rgb(0 0 0 / 0.6);
-}
-.lp .shotbox img {
-  width: 100%;
-  height: auto;
-}
-/* Rule positions measured on the 1292x806 capture: track x 202 to 1270, fills at y 199, 231, 263 (3px). */
-.lp .ov {
-  position: absolute;
-  left: 15.635%;
-  width: 82.66%;
-  height: 0.372%;
-  min-height: 2px;
-}
-.lp .ov::after {
-  content: '';
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  background: #e9a23b;
-  width: var(--from);
-  animation: lp-fill var(--dur) linear infinite;
-}
-@keyframes lp-fill {
-  from {
-    width: var(--from);
-  }
-  to {
-    width: 100%;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .lp .ov::after {
-    animation: none;
-  }
 }
 .lp .strip {
   border-top: 1px solid var(--l-edge);
@@ -415,9 +381,12 @@ html > body[data-scroll-locked] {
 
 @media (max-width: 960px) {
   .lp .hero {
+    padding-top: 24px;
+  }
+  .lp .hero-head {
     grid-template-columns: 1fr;
-    gap: 36px;
-    padding-top: 36px;
+    gap: 16px;
+    margin-bottom: 24px;
   }
   .lp .strip ol {
     grid-template-columns: 1fr;
