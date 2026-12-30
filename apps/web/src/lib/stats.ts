@@ -16,7 +16,10 @@ export function formatSize(bytes: number): string {
 
 export const formatDate = (iso: string) => iso.slice(0, 10);
 
-// Asset names come from the package scripts: ytdlpd-<v>-windows-x64-setup.exe, -macos-<arch>.dmg, -linux-<arch>.AppImage.
+// The Windows zip that runs without installing: listed, but never the download a button offers.
+const isPortable = (name: string) => /-portable\.zip$/i.test(name);
+
+// Asset names come from the package scripts: ytdlpd-<v>-windows-x64-setup.exe or -portable.zip, -macos-<arch>.dmg, -linux-<arch>.AppImage.
 export function describe(name: string): { os: Os | null; arch: string; label: string } {
   const os: Os | null = /windows|\.exe$/i.test(name)
     ? 'windows'
@@ -28,7 +31,7 @@ export function describe(name: string): { os: Os | null; arch: string; label: st
   const arch = /arm64|aarch64/i.test(name) ? 'arm64' : 'x64';
   const label =
     os === 'windows'
-      ? `Windows ${arch} installer`
+      ? `Windows ${arch} ${isPortable(name) ? 'portable' : 'installer'}`
       : os === 'macos'
         ? `macOS ${arch === 'arm64' ? 'Apple silicon' : 'Intel'}`
         : os === 'linux'
@@ -39,7 +42,7 @@ export function describe(name: string): { os: Os | null; arch: string; label: st
 
 // Best asset for an OS: prefer arm64 on macOS (Apple silicon is the common case), x64 elsewhere.
 export function pick(assets: Asset[], os: Os, arm = os === 'macos'): Asset | undefined {
-  const forOs = assets.filter((a) => describe(a.name).os === os);
+  const forOs = assets.filter((a) => describe(a.name).os === os && !isPortable(a.name));
   return forOs.find((a) => (describe(a.name).arch === 'arm64') === arm) ?? forOs[0];
 }
 

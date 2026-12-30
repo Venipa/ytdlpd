@@ -41,6 +41,8 @@ Release builds use the folder name `ytdlpd`; development builds use `ytdlpd.dev`
 | database, tools, logs | `%LOCALAPPDATA%\ytdlpd` | `~/Library/Application Support/ytdlpd` | `~/.local/share/ytdlpd` |
 | cache | `%LOCALAPPDATA%\ytdlpd\cache` | `~/Library/Caches/ytdlpd` | `~/.cache/ytdlpd` |
 
+The Windows portable zip keeps all of these in the `data` folder beside `ytdlpd.exe`, because of the `portable.txt` file there. If it says it cannot write to its folder, move the folder somewhere you can save files.
+
 `--data-dir <dir>` keeps everything under one folder instead (a separate instance, with no `ytdlpd://` link registration).
 
 ## Still stuck

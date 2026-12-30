@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
-import { isOurs, parseSums } from './fetch-stats';
+import { describe, pick } from '../src/lib/stats';
+import { type Asset, isOurs, parseSums } from './fetch-stats';
 
 test('parseSums reads sha256sum output', () => {
   const h = 'a'.repeat(64);
@@ -14,4 +15,14 @@ test('isOurs skips the Electron app tags', () => {
   expect(isOurs('v1.0.0')).toBe(true);
   expect(isOurs('v2.0.0')).toBe(true);
   expect(isOurs('2.1.0-beta.1')).toBe(true);
+});
+
+test('the portable zip is listed as Portable and never offered as the Windows download', () => {
+  // GitHub lists assets by name: the zip comes before the setup
+  const assets = ['portable.zip', 'setup.exe'].map((end) => ({ name: 'ytdlpd-1.2.0-windows-x64-' + end }) as Asset);
+  expect(describe(assets[0].name).label).toBe('Windows x64 portable');
+  expect(describe(assets[1].name).label).toBe('Windows x64 installer');
+  expect(pick(assets, 'windows')?.name).toBe('ytdlpd-1.2.0-windows-x64-setup.exe');
+  expect(pick(assets, 'windows', true)?.name).toBe('ytdlpd-1.2.0-windows-x64-setup.exe');
+  expect(pick(assets.slice(0, 1), 'windows')).toBeUndefined();
 });
