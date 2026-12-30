@@ -81,19 +81,21 @@ fn free_port() -> u16 {
 
 fn rig() -> Rig {
     let dir = tempfile::tempdir().unwrap();
-    let p = free_port();
     let host = Arc::new(Fake::default());
-    let bridge = start(
-        Config {
-            data_dir: dir.path().into(),
-            ports: p..=p,
-            allowed_chrome_ids: IDS,
-            app_version: "1.0.0".into(),
-            label: "ytdlpd.test".into(),
-        },
-        host.clone(),
-    )
-    .unwrap();
+    // a parallel test can take the port before the bridge binds it: then the next one
+    let bridge = (0..50)
+        .find_map(|_| {
+            let p = free_port();
+            let config = Config {
+                data_dir: dir.path().into(),
+                ports: p..=p,
+                allowed_chrome_ids: IDS,
+                app_version: "1.0.0".into(),
+                label: "ytdlpd.test".into(),
+            };
+            start(config, host.clone()).ok()
+        })
+        .expect("a free port");
     Rig { bridge, host, dir }
 }
 
