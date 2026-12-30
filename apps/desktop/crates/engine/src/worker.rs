@@ -222,6 +222,19 @@ def patch(watch):
     Aria2cFD._call_downloader = call
 ";
 
+/// yt-dlp puts the cookies of a format into its page info. Whatever it writes of that
+/// (`--write-info-json`, `--embed-info-json`, `-j`) and what goes to the app passes `sanitize_info`.
+const HIDE_COOKIES: &CStr = c"
+def patch():
+    from yt_dlp import YoutubeDL
+    real = YoutubeDL.sanitize_info
+    def strip(v):
+        if isinstance(v, dict):
+            return {k: strip(x) for k, x in v.items() if k != 'cookies'}
+        return [strip(x) for x in v] if isinstance(v, list) else v
+    YoutubeDL.sanitize_info = staticmethod(lambda *a, **k: strip(real(*a, **k)))
+";
+
 fn ipc_sink(level: &str, msg: &str) {
     emit(&Event::Log {
         level: level.into(),
@@ -336,6 +349,9 @@ fn download(py: Python<'_>, url: &str, spec: &Value, sh: &Arc<Shared>) -> PyResu
             py.import("builtins")?.getattr("tuple")?.call1((c,))?,
         )?; // JSON has no tuples
     }
+    PyModule::from_code(py, HIDE_COOKIES, c"hide_cookies.py", c"hide_cookies")?
+        .getattr("patch")?
+        .call0()?;
     let ydl = py.import("yt_dlp")?.getattr("YoutubeDL")?.call1((opts,))?;
     let kw = PyDict::new(py);
     kw.set_item("download", true)?;

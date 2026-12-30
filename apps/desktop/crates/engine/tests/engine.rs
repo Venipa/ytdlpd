@@ -130,6 +130,46 @@ fn mp4_download_finishes_with_real_path() {
     );
 }
 
+/// yt-dlp keeps the cookies of a format in its page info, which `--write-info-json` puts beside the video.
+#[test]
+fn page_info_never_holds_cookies() {
+    let s = srv();
+    let out = out_dir("info-cookies");
+    let jar = out.join("jar.txt");
+    std::fs::write(
+        &jar,
+        "# Netscape HTTP Cookie File\n127.0.0.1\tFALSE\t/\tFALSE\t0\tSID\tFAKESECRET\n",
+    )
+    .unwrap();
+    let mut job = simple_job(s.url("/sample.mp4"), Preset::DEFAULT, &out);
+    job.cookies.mode = domain::CookiesMode::File;
+    job.cookies.file = Some(jar.to_string_lossy().into_owned());
+    job.extra_args = vec!["--write-info-json".into()];
+    let mut w = engine::spawn_worker(&worker_exe(), &job).unwrap();
+    let evs = collect(&mut w);
+    assert!(result_path(&evs).is_file());
+    assert!(
+        s.cookies
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|h| h.contains("FAKESECRET")),
+        "the site gets them"
+    );
+    let info = std::fs::read_dir(&out)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.to_string_lossy().ends_with(".info.json"))
+        .expect("an info file");
+    let info = std::fs::read_to_string(info).unwrap();
+    assert!(info.contains("sample"));
+    assert!(!info.contains("FAKESECRET"), "in the info file");
+    assert!(
+        !format!("{evs:?}").contains("FAKESECRET"),
+        "in what the worker sends to the app"
+    );
+}
+
 #[test]
 fn hls_download_finishes() {
     let Some(ff) = ffmpeg() else {
