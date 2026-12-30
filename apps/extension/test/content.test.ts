@@ -31,6 +31,10 @@ test("hidden checks and the menu host come from the worker, not this frame's loc
   expect(src("bar.ts")).not.toMatch(/location\.hostname/);
 });
 
+test("a link shows no Checking state: most links turn out not to be media", () => {
+  expect(src("content.ts")).toMatch(/if \(!link && s\.state === "none" && !s\.checked\) \{ s\.state = "checking"/);
+});
+
 test("a hover-preview <video> over a link card sends that link, not the page url (YouTube home)", () => {
   const c = src("content.ts");
   // the video is a preview when an anchor to another page sits under it (or around it) in the hit stack

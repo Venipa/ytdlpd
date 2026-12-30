@@ -25,17 +25,20 @@ export interface Deps {
 const fail = (e: unknown): Reply =>
   e instanceof WireError ? { ok: false, code: e.code, message: e.message, retryAfterMs: e.retryAfterMs } : { ok: false, code: "internal" };
 
+/** Whether to offer a page yt-dlp knows: its patterns also match feeds and searches (kind unknown), and a link to a channel is not a video. */
+const offers = (c: Checked, link = false) => c.supported && c.kind !== "unknown" && !(link && c.kind === "channel");
+
 /** The service worker's message handler; every branch checks who sent it first. */
 export function makeHandler(d: Deps) {
   const { client, extId, popupUrl } = d;
 
-  /** First supported URL among candidates, else the last answer. */
+  /** First URL to offer among candidates, else the last answer. */
   async function find(urls: string[]): Promise<{ url: string; checked: Checked }> {
     let last: { url: string; checked: Checked } | undefined;
     for (const url of urls) {
       const checked = await client.check(url);
       last = { url, checked };
-      if (checked.supported) break;
+      if (offers(checked)) break;
     }
     if (!last) throw new WireError("bad_url");
     return last;
@@ -90,7 +93,7 @@ export function makeHandler(d: Deps) {
           // not connected: answer at once (no "checking" flash on every hover) and reconnect behind it
           if (client.state !== "ready") { void client.connect(); return { ok: false, code: client.state }; }
           const r = await find(candidateUrls(s, !!msg.cover, await topOf(s)));
-          return { ok: true, supported: r.checked.supported, checked: r.checked };
+          return { ok: true, supported: offers(r.checked), checked: r.checked };
         }
         case "check-link": {
           if (!content) return { ok: false, code: "unauthorized" };
@@ -100,20 +103,20 @@ export function makeHandler(d: Deps) {
           linkSeq.set(tab, n);
           const checked = await client.check(msg.url);
           if (linkSeq.get(tab) !== n) return { ok: false, code: "superseded" };
-          return { ok: true, supported: checked.supported, checked };
+          return { ok: true, supported: offers(checked, true), checked };
         }
         case "add-link": {
           if (!content) return { ok: false, code: "unauthorized" };
           if (!linkUrl(msg.url)) return { ok: false, code: "bad_url" };
           const checked = await client.check(msg.url); // cached from the hover
-          if (!checked.supported) return { ok: false, code: "unsupported" };
+          if (!offers(checked, true)) return { ok: false, code: "unsupported" };
           const preset = typeof msg.preset === "string" && checked.presets?.some((p) => p.id === msg.preset) ? msg.preset : null;
           return { ok: true, added: await client.add(msg.url, preset) };
         }
         case "add": {
           if (!content) return { ok: false, code: "unauthorized" };
           const r = await find(candidateUrls(s, !!msg.cover, await topOf(s)));
-          if (!r.checked.supported) return { ok: false, code: "unsupported" };
+          if (!offers(r.checked)) return { ok: false, code: "unsupported" };
           const preset = typeof msg.preset === "string" && r.checked.presets?.some((p) => p.id === msg.preset) ? msg.preset : null;
           return { ok: true, added: await client.add(r.url, preset) };
         }

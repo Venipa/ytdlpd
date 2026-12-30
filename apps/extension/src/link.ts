@@ -1,4 +1,5 @@
 /** Which links get a bar, and which variant. Pure, so the rules are testable without a DOM. */
+import { isMenu } from "./rules";
 import { isHttp } from "./sender";
 
 export interface Box { width: number; height: number }
@@ -15,7 +16,7 @@ const noHash = (u: string) => u.split("#")[0];
  * is at least 48x48; otherwise nothing. `thumb` tells whether the bar attaches to the thumbnail.
  */
 export function linkTarget(href: string, page: string, link: Box, thumb?: Box): { kind: "rich" | "small"; thumb: boolean } | null {
-  if (!isHttp(href) || href.length > MAX_URL || noHash(href) === noHash(page)) return null;
+  if (!isHttp(href) || href.length > MAX_URL || noHash(href) === noHash(page) || isMenu(href)) return null;
   if (thumb && rich(thumb)) return { kind: "rich", thumb: true };
   if (rich(link)) return { kind: "rich", thumb: false };
   const t = thumb ?? link;

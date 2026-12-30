@@ -8,13 +8,13 @@ const content = (url: string, frameId = 0, tabUrl?: string) => ({ id: ID, url, f
 const POPUP = `chrome-extension://${ID}/popup.html`;
 const popup = { id: ID, url: POPUP };
 
-const checked = (supported: boolean): Checked => ({ url: "", supported, extractor: null, name: "YouTube", kind: "video", presets: [{ id: "video:1080", label: "Video 1080p" }], preset: "video:1080" });
+const checked = (supported: boolean, kind: Checked["kind"] = "video"): Checked => ({ url: "", supported, extractor: null, name: "YouTube", kind, presets: [{ id: "video:1080", label: "Video 1080p" }], preset: "video:1080" });
 
-function setup(supportedUrls: string[]) {
+function setup(supportedUrls: string[], kind: Checked["kind"] = "video") {
   const calls: any[] = [];
   const client: any = {
     state: "ready",
-    check: async (u: string) => { calls.push(["check", u]); return checked(supportedUrls.includes(u)); },
+    check: async (u: string) => { calls.push(["check", u]); return checked(supportedUrls.includes(u), kind); },
     add: async (u: string, p: string | null) => { calls.push(["add", u, p]); return { id: 1, state: "queued", duplicate: false }; },
     pair: async (c: string) => { calls.push(["pair", c]); },
     disconnect: async () => { calls.push(["disconnect"]); },
@@ -138,6 +138,25 @@ describe("sender checks", () => {
     await s.handle({ t: "add-link", url: u, preset: "bogus" }, content("https://a.example/"));
     expect(s.calls.filter((c) => c[0] === "add")).toEqual([["add", u, "video:1080"], ["add", u, null]]);
     expect(await s.handle({ t: "add-link", url: "https://no.example/", preset: null }, content("https://a.example/"))).toMatchObject({ ok: false, code: "unsupported" });
+  });
+
+  test("a link is offered for a video or playlist only, the popup still takes the other pages yt-dlp knows", async () => {
+    const u = "https://youtube.com/x", page = content("https://a.example/");
+    for (const [kind, offered] of [["video", true], ["playlist", true], ["channel", false], ["unknown", false]] as const) {
+      const s = setup([u], kind);
+      expect(await s.handle({ t: "check-link", url: u }, page)).toMatchObject({ ok: true, supported: offered });
+      expect(await s.handle({ t: "add-link", url: u, preset: null }, page)).toMatchObject(offered ? { ok: true } : { ok: false, code: "unsupported" });
+      expect(await s.handle({ t: "check-url", url: u }, popup)).toMatchObject({ ok: true, supported: true });
+    }
+  });
+
+  test("a video on a feed or search page is not offered, on a channel page it is", async () => {
+    const u = "https://youtube.com/feed/x";
+    for (const [kind, offered] of [["unknown", false], ["channel", true]] as const) {
+      const s = setup([u], kind);
+      expect(await s.handle({ t: "check", cover: false }, content(u))).toMatchObject({ ok: true, supported: offered });
+      expect(await s.handle({ t: "add", preset: null, cover: false }, content(u))).toMatchObject(offered ? { ok: true } : { ok: false, code: "unsupported" });
+    }
   });
 
   test("check-link answers at once when not connected, and drops an older check on the same tab", async () => {

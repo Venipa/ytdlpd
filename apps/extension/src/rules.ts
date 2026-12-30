@@ -13,13 +13,28 @@ export const RULES: Rule[] = [
   { hosts: ["beeg.com"], path: /^\/-0(\d{13,15})(?!\d)/, to: "/-$1" },
 ];
 
+/** Menu pages yt-dlp's URL patterns take for a stream or an image. */
+const MENUS: Pick<Rule, "hosts" | "path">[] = [
+  { hosts: ["twitch.tv"], path: /^\/directory(\/|$)/ },
+  { hosts: ["kick.com"], path: /^\/browse(\/|$)/ },
+  { hosts: ["imgur.com"], path: /^\/upload(\/|$)/ },
+];
+
+const onHost = (host: string, hosts: string[]) => hosts.some((h) => host === h || host.endsWith("." + h));
+
+/** A site's home page (where its logo links; `/#/x` is a page of its own on some sites) or one of `MENUS`: never a video, whatever yt-dlp says. `url` must parse. */
+export function isMenu(url: string): boolean {
+  const u = new URL(url);
+  return (u.pathname === "/" && !u.search && !/^#!?\/./.test(u.hash)) || MENUS.some((m) => onHost(u.hostname, m.hosts) && m.path.test(u.pathname));
+}
+
 /** `url` with the first matching rule applied; anything unparseable or unmatched comes back as is. */
 export function fixUrl(url: string, rules: Rule[] = RULES): string {
   let u: URL;
   try { u = new URL(url); } catch { return url; }
   const host = u.hostname.toLowerCase();
   for (const r of rules) {
-    if (!r.hosts.some((h) => host === h || host.endsWith("." + h))) continue;
+    if (!onHost(host, r.hosts)) continue;
     if (!r.path.test(u.pathname)) continue;
     u.pathname = u.pathname.replace(r.path, r.to);
     return u.toString();

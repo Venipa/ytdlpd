@@ -128,10 +128,11 @@ function scheduleHide() {
 
 async function ask(s: Session) {
   s.askedAt = Date.now();
-  const shown = setTimeout(() => { if (s.state === "none" && !s.checked) { s.state = "checking"; if (active === s) paint(); } }, CHECKING_MS);
+  const link = s.el instanceof HTMLAnchorElement ? s.el.href : undefined;
+  // most links are not media: a link's bar waits for the yes
+  const shown = setTimeout(() => { if (!link && s.state === "none" && !s.checked) { s.state = "checking"; if (active === s) paint(); } }, CHECKING_MS);
   s.state = "none";
   let r: any;
-  const link = s.el instanceof HTMLAnchorElement ? s.el.href : undefined;
   try { r = await chrome.runtime.sendMessage(link ? { t: "check-link", url: link } : { t: "check", cover: s.cover }); } catch { r = { ok: false }; }
   clearTimeout(shown);
   if (r?.ok && r.supported) { s.checked = r.checked; s.state = "ready"; } else { s.checked = undefined; s.state = "none"; }

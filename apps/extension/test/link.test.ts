@@ -26,6 +26,23 @@ describe("linkTarget", () => {
     expect(linkTarget(PAGE + "#top", PAGE, box(400, 300))).toBeNull();
     expect(linkTarget(L + "#t=5", PAGE, box(400, 300))).not.toBeNull();
   });
+  test("none: a site's home page, which is where its logo links", () => {
+    for (const h of ["https://www.youtube.com/", "https://www.youtube.com", "https://site.example/#top"]) {
+      expect(linkTarget(h, PAGE, box(400, 300), box(120, 60))).toBeNull();
+    }
+    // the path is in the hash on some sites
+    for (const h of ["https://site.example/?v=1", "https://music.163.com/#/song?id=17241424", "https://radiko.jp/#!/ts/INT/20240802151500"]) {
+      expect(linkTarget(h, PAGE, box(400, 300))).not.toBeNull();
+    }
+  });
+  test("none: menu pages yt-dlp takes for a stream or an image", () => {
+    for (const h of ["https://www.twitch.tv/directory", "https://www.twitch.tv/directory/category/art", "https://kick.com/browse", "https://imgur.com/upload"]) {
+      expect(linkTarget(h, PAGE, box(400, 300))).toBeNull();
+    }
+    for (const h of ["https://www.twitch.tv/directoryfan", "https://kick.com/someone", "https://nottwitch.tv/directory"]) {
+      expect(linkTarget(h, PAGE, box(400, 300))).not.toBeNull();
+    }
+  });
   test("none: not http(s)", () => {
     for (const h of ["javascript:void(0)", "mailto:a@b.example", "data:text/html,x", "ftp://x.example/a", "", "not a url"]) {
       expect(linkTarget(h, PAGE, box(400, 300))).toBeNull();
