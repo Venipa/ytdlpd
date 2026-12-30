@@ -43,6 +43,14 @@ describe("linkTarget", () => {
       expect(linkTarget(h, PAGE, box(400, 300))).not.toBeNull();
     }
   });
+  test("none: a picture in a post on X, and its short links, which hide where they go", () => {
+    for (const h of ["https://x.com/nasa/status/17/photo/1", "https://twitter.com/nasa/status/17/photo/2", "https://mobile.x.com/i/web/status/17/photo/1", "https://t.co/AbC123"]) {
+      expect(linkTarget(h, "https://x.com/home", box(500, 300), box(500, 300))).toBeNull();
+    }
+    for (const h of ["https://x.com/nasa/status/17", "https://x.com/nasa/status/17/video/1", "https://notx.com/a/status/17/photo/1", "https://pic.t.co.example/a"]) {
+      expect(linkTarget(h, "https://x.com/home", box(500, 300), box(500, 300))).not.toBeNull();
+    }
+  });
   test("none: not http(s)", () => {
     for (const h of ["javascript:void(0)", "mailto:a@b.example", "data:text/html,x", "ftp://x.example/a", "", "not a url"]) {
       expect(linkTarget(h, PAGE, box(400, 300))).toBeNull();

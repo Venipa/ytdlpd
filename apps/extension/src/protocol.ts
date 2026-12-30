@@ -41,10 +41,10 @@ export class WireError extends Error {
 /** The connection state the bar and popup see. */
 export type State = "offline" | "unpaired" | "removed" | "ready";
 
-/** Messages content/popup send to the service worker. URLs never travel in them except the popup's own. */
+/** Messages content/popup send to the service worker, which checks the URLs a page names (a link's, a post's) itself. */
 export type Msg =
-  | { t: "check"; cover: boolean }
-  | { t: "add"; preset: string | null; cover: boolean }
+  | { t: "check"; cover: boolean; post?: string }
+  | { t: "add"; preset: string | null; cover: boolean; post?: string }
   | { t: "status" }
   | { t: "pair"; code: string }
   | { t: "disconnect" }

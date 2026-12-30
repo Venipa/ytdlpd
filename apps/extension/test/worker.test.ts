@@ -68,6 +68,26 @@ describe("sender checks", () => {
     expect(calls.filter((c) => c[0] === "add")).toEqual([["add", "https://youtube.com/watch?v=1", "video:1080"], ["add", "https://youtube.com/watch?v=1", null]]);
   });
 
+  test("a video in a feed is its post's, not the feed's or the open post's", async () => {
+    const post = "https://x.com/nasa/status/17", open = "https://x.com/esa/status/9";
+    const { handle, calls } = setup([post, open]);
+    for (const page of ["https://x.com/home", open]) {
+      calls.length = 0;
+      expect(await handle({ t: "check", cover: false, post }, content(page))).toMatchObject({ ok: true, supported: true });
+      await handle({ t: "add", preset: null, cover: false, post }, content(page));
+      expect(calls).toEqual([["check", post], ["check", post], ["add", post, null]]);
+    }
+  });
+
+  test("a post that is no video page, or on another site, leaves it at the page", async () => {
+    const page = "https://site.example/watch/1", other = "https://bank.example/watch/2";
+    const { handle, calls } = setup([page, other]);
+    await handle({ t: "add", preset: null, cover: false, post: "https://site.example/news/3" }, content(page));
+    for (const post of [other, "javascript:alert(1)", "http://site.example/watch/9", "https://site.example/" + "x".repeat(2100), 5, null]) await handle({ t: "add", preset: null, cover: false, post } as any, content(page));
+    expect(calls.filter((c) => c[0] === "add")).toEqual(Array(7).fill(["add", page, null]));
+    expect(calls.some((c) => c[1] === other)).toBe(false);
+  });
+
   test("add on an unsupported page is refused", async () => {
     const { handle } = setup([]);
     expect(await handle({ t: "add", preset: null, cover: false }, content("https://example.com/"))).toMatchObject({ ok: false, code: "unsupported" });

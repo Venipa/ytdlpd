@@ -95,7 +95,7 @@ export function makeHandler(d: Deps) {
           if (!content) return { ok: false, code: "unauthorized" };
           // not connected: answer at once (no "checking" flash on every hover) and reconnect behind it
           if (client.state !== "ready") { void client.connect(); return { ok: false, code: client.state }; }
-          const r = await find(candidateUrls(s, !!msg.cover, await topOf(s)));
+          const r = await find(candidateUrls(s, !!msg.cover, await topOf(s), linkUrl(msg.post) ? msg.post : undefined));
           return { ok: true, supported: offers(r.checked), checked: r.checked };
         }
         case "check-link": {
@@ -118,7 +118,7 @@ export function makeHandler(d: Deps) {
         }
         case "add": {
           if (!content) return { ok: false, code: "unauthorized" };
-          const r = await find(candidateUrls(s, !!msg.cover, await topOf(s)));
+          const r = await find(candidateUrls(s, !!msg.cover, await topOf(s), linkUrl(msg.post) ? msg.post : undefined));
           if (!offers(r.checked)) return { ok: false, code: "unsupported" };
           const preset = typeof msg.preset === "string" && r.checked.presets?.some((p) => p.id === msg.preset) ? msg.preset : null;
           return { ok: true, added: await client.add(r.url, preset, true, await cookieTab(s.tab!.id)) };

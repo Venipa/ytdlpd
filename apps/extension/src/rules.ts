@@ -13,11 +13,14 @@ export const RULES: Rule[] = [
   { hosts: ["beeg.com"], path: /^\/-0(\d{13,15})(?!\d)/, to: "/-$1" },
 ];
 
-/** Menu pages yt-dlp's URL patterns take for a stream or an image. */
+/** Menu pages and pictures yt-dlp's URL patterns take for a video. */
 const MENUS: Pick<Rule, "hosts" | "path">[] = [
   { hosts: ["twitch.tv"], path: /^\/directory(\/|$)/ },
   { hosts: ["kick.com"], path: /^\/browse(\/|$)/ },
   { hosts: ["imgur.com"], path: /^\/upload(\/|$)/ },
+  // X: a picture in a post (its video would be /video/1), and short links, which hide where they go
+  { hosts: ["x.com", "twitter.com"], path: /\/status\/\d+\/photo\// },
+  { hosts: ["t.co"], path: /^/ },
 ];
 
 const onHost = (host: string, hosts: string[]) => hosts.some((h) => host === h || host.endsWith("." + h));

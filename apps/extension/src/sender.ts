@@ -21,11 +21,13 @@ export const isContent = (s: Sender, extId: string): boolean =>
   isOwn(s, extId) && s.tab?.id !== undefined && isHttp(s.url);
 
 /**
- * URLs to try for a content-script message, in order: the frame's own URL first; for a subframe the top
- * URL as well when the video covers at least half the viewport (`cover`) and the top URL is known.
+ * URLs to try for a content-script message, in order: the page of the `post` the video sits in, which the
+ * page itself names and so must be on the frame's own site; the frame's URL; for a subframe the top URL as
+ * well when the video covers at least half the viewport (`cover`) and the top URL is known.
  */
-export function candidateUrls(s: Sender, cover: boolean, top: string | undefined): string[] {
+export function candidateUrls(s: Sender, cover: boolean, top: string | undefined, post?: string): string[] {
   const out: string[] = [];
+  if (post && isHttp(s.url) && new URL(post).origin === new URL(s.url).origin) out.push(post);
   if (isHttp(s.url)) out.push(s.url);
   const topUrl = s.tab?.url ?? top;
   if (s.frameId !== 0 && cover && isHttp(topUrl) && topUrl !== s.url) out.push(topUrl);

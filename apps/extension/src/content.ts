@@ -6,8 +6,9 @@ const MIN_W = RICH_W, MIN_H = RICH_H, SMALL_LOOP_W = 480, BAR_H = 24, HIDE_MS = 
 const t = (k: string) => chrome.i18n.getMessage(k);
 
 interface Session {
-  /** A <video>, or an <a href> (a link, `url` is its resolved href when the session began). */
+  /** A <video>, or an <a href>. */
   el: HTMLVideoElement | HTMLAnchorElement;
+  /** What it stood for when the session began: a link's resolved href, a video's post. */
   url?: string;
   checked?: Checked;
   state: BarState | "none";
@@ -77,6 +78,13 @@ function thumbOf(a: HTMLAnchorElement): Element | null {
   return best;
 }
 
+/** The page of the post a video sits in: in a feed (X, Instagram) the link on the post's time. */
+function postOf(v: HTMLVideoElement): string | undefined {
+  const a = v.closest("article")?.querySelector("time")?.closest("a[href]");
+  return a instanceof HTMLAnchorElement ? a.href : undefined;
+}
+const urlOf = (el: HTMLVideoElement | HTMLAnchorElement) => (el instanceof HTMLAnchorElement ? el.href : postOf(el));
+
 /** Where the bar goes for this element and which variant, or null when it should not show now. */
 function targetOf(el: HTMLVideoElement | HTMLAnchorElement): { rect: DOMRect; compact: boolean } | null {
   if (el instanceof HTMLVideoElement) return eligible(el) ? { rect: el.getBoundingClientRect(), compact: false } : null;
@@ -133,7 +141,7 @@ async function ask(s: Session) {
   const shown = setTimeout(() => { if (!link && s.state === "none" && !s.checked) { s.state = "checking"; if (active === s) paint(); } }, CHECKING_MS);
   s.state = "none";
   let r: any;
-  try { r = await chrome.runtime.sendMessage(link ? { t: "check-link", url: link } : { t: "check", cover: s.cover }); } catch { r = { ok: false }; }
+  try { r = await chrome.runtime.sendMessage(link ? { t: "check-link", url: link } : { t: "check", cover: s.cover, post: s.url }); } catch { r = { ok: false }; }
   clearTimeout(shown);
   if (r?.ok && r.supported) { s.checked = r.checked; s.state = "ready"; } else { s.checked = undefined; s.state = "none"; }
   if (r?.code === "superseded") s.askedAt = 0; // a newer link check took over: ask again on the next hover
@@ -144,9 +152,10 @@ function activate(v: HTMLVideoElement | HTMLAnchorElement) {
   if (off() || !targetOf(v) || (v instanceof HTMLAnchorElement && (!linksOn || v.href.length > MAX_URL))) return;
   clearTimeout(hideTimer);
   let s = sessions.get(v);
-  if (s && s.url !== (v instanceof HTMLAnchorElement ? v.href : undefined)) s = undefined; // the link now points elsewhere
+  const url = urlOf(v);
+  if (s && s.url !== url) s = undefined; // the link now points elsewhere, or the video plays in another post
   if (!s) {
-    s = { el: v, url: v instanceof HTMLAnchorElement ? v.href : undefined, state: "none", askedAt: 0, cover: v instanceof HTMLVideoElement && v.getBoundingClientRect().width * v.getBoundingClientRect().height >= 0.5 * innerWidth * innerHeight };
+    s = { el: v, url, state: "none", askedAt: 0, cover: v instanceof HTMLVideoElement && v.getBoundingClientRect().width * v.getBoundingClientRect().height >= 0.5 * innerWidth * innerHeight };
     sessions.set(v, s);
   }
   // the open preset list lives over the video: moving onto it must not re-render (that drops the list)
@@ -163,7 +172,7 @@ async function send(preset: string | null, retried = false) {
   s.state = "sending";
   paint();
   let r: any;
-  try { r = await chrome.runtime.sendMessage(s.el instanceof HTMLAnchorElement ? { t: "add-link", url: s.el.href, preset } : { t: "add", preset, cover: s.cover }); } catch { r = { ok: false, code: "offline" }; }
+  try { r = await chrome.runtime.sendMessage(s.el instanceof HTMLAnchorElement ? { t: "add-link", url: s.el.href, preset } : { t: "add", preset, cover: s.cover, post: s.url }); } catch { r = { ok: false, code: "offline" }; }
   if (r?.ok && r.added) {
     const a = r.added;
     s.state = a.state === "intake" ? "opened" : a.duplicate ? "duplicate" : "added";
