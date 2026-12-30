@@ -16,12 +16,17 @@ fn site_arg(args: &[String]) -> Option<PathBuf> {
 /// Runs the headless mode the command line asks for. `None` means start the app normally.
 pub fn dispatch() -> Option<ExitCode> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let worker = args.first().is_some_and(|a| a == "--engine-worker");
-    let selftest = args.iter().any(|a| a == "--self-test");
-    if !worker && !selftest {
-        return None;
+    Some(run(worker(&args)?, &args))
+}
+
+/// Whether `args` ask for the engine worker (`true`) or the self-test (`false`). Only the first one
+/// counts: a `ytdlpd://` link comes later in the line.
+fn worker(args: &[String]) -> Option<bool> {
+    match args.first()?.as_str() {
+        "--engine-worker" => Some(true),
+        "--self-test" => Some(false),
+        _ => None,
     }
-    Some(run(worker, &args))
 }
 
 #[cfg(feature = "real-engine")]
@@ -53,6 +58,17 @@ fn run(_worker: bool, _args: &[String]) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_link_never_starts_a_headless_mode() {
+        let a = |s: &[&str]| s.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert_eq!(worker(&a(&["--engine-worker"])), Some(true));
+        assert_eq!(worker(&a(&["--self-test", "--site", "D:/s"])), Some(false));
+        assert_eq!(worker(&[]), None);
+        // a quote in a `ytdlpd://` link ends the argument; `--site` would run Python code from there
+        let link = a(&["add", "ytdlpd://add", "--self-test", "--site", "D:/s"]);
+        assert_eq!(worker(&link), None);
+    }
 
     #[test]
     fn site_arg_forms() {

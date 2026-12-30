@@ -62,9 +62,11 @@ pub enum Failure {
 }
 
 impl Plan {
-    /// The plan on this process's command line, when it was started as the update card.
-    pub fn from_args(mut args: impl Iterator<Item = String>) -> Option<Self> {
-        args.find(|a| a == FLAG)?;
+    /// The plan on this process's command line, when it was started as the update card. Only the
+    /// first argument counts: a `ytdlpd://` link comes later and must not name a file to run.
+    pub fn from_args(args: impl Iterator<Item = String>) -> Option<Self> {
+        let mut args = args.skip(1);
+        args.next().filter(|a| a == FLAG)?;
         serde_json::from_str(&args.next()?).ok()
     }
 
@@ -267,6 +269,14 @@ mod tests {
         let args = ["ytdlpd".to_string(), FLAG.to_string(), json];
         assert_eq!(Plan::from_args(args.into_iter()), Some(plan()));
         assert_eq!(Plan::from_args(["ytdlpd".to_string()].into_iter()), None);
+    }
+
+    #[test]
+    fn a_link_never_starts_the_card() {
+        // what a `ytdlpd://` link with a quote in it makes of `"ytdlpd.exe" add "%1"`
+        let json = serde_json::to_string(&plan()).unwrap();
+        let args = ["ytdlpd", "add", "ytdlpd://add", FLAG, &json].map(String::from);
+        assert_eq!(Plan::from_args(args.into_iter()), None);
     }
 
     #[test]
