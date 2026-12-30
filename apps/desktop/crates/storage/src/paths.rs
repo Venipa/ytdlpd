@@ -1,8 +1,11 @@
 use std::path::{Path, PathBuf};
 
-/// Directory name under the OS dirs: `ytdlpd` in release, `ytdlpd.dev` in debug builds.
+/// Directory name under the OS dirs: `ytdlpd` in release, `ytdlpd.dev` in debug builds and
+/// `ytdlpd.test` in a build made with `YTDLPD_SETUP_KIND=test`, so a trial install meets nothing.
 pub fn app_dir_name() -> &'static str {
-    if cfg!(debug_assertions) {
+    if option_env!("YTDLPD_SETUP_KIND") == Some("test") {
+        "ytdlpd.test"
+    } else if cfg!(debug_assertions) {
         "ytdlpd.dev"
     } else {
         "ytdlpd"

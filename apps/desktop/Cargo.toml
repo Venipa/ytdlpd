@@ -17,6 +17,7 @@ engine = { path = "crates/engine" }
 i18n = { path = "crates/i18n" }
 icons = { path = "crates/icons" }
 input = { path = "crates/input" }
+install = { path = "crates/install" }
 router = { path = "crates/router" }
 state = { path = "crates/state" }
 storage = { path = "crates/storage" }

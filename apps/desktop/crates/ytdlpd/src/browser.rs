@@ -390,7 +390,8 @@ pub fn install(app: &AppState, cx: &mut App) {
 }
 
 fn config(app: &AppState) -> bridge::Config {
-    let dev = storage::app_dir_name().ends_with(".dev");
+    // a test build stays off the release ports too
+    let dev = storage::app_dir_name() != "ytdlpd";
     bridge::Config {
         data_dir: app.paths.data.clone(),
         ports: if dev { DEV_PORTS } else { PORTS },

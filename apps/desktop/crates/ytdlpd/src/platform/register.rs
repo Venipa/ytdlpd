@@ -10,12 +10,21 @@ use anyhow::Result;
 #[cfg_attr(not(windows), allow(dead_code))]
 fn entries(exe: &Path) -> Vec<(String, Option<&'static str>, String)> {
     let exe = exe.display();
+    // a test build of the setup has a scheme of its own, the one its removal takes away
+    #[cfg(windows)]
+    let scheme = install::SCHEME;
+    #[cfg(not(windows))]
+    let scheme = "ytdlpd";
     vec![
-        ("ytdlpd".into(), None, "URL:ytdlpd".into()),
-        ("ytdlpd".into(), Some("URL Protocol"), String::new()),
-        (r"ytdlpd\DefaultIcon".into(), None, format!("\"{exe}\",0")),
+        (scheme.into(), None, format!("URL:{scheme}")),
+        (scheme.into(), Some("URL Protocol"), String::new()),
         (
-            r"ytdlpd\shell\open\command".into(),
+            format!(r"{scheme}\DefaultIcon"),
+            None,
+            format!("\"{exe}\",0"),
+        ),
+        (
+            format!(r"{scheme}\shell\open\command"),
             None,
             format!("\"{exe}\" add \"%1\""),
         ),

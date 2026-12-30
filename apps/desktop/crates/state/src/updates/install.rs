@@ -1,6 +1,6 @@
 //! Putting a verified update in place (ported from maple `updates/install.rs`). Every install
 //! waits for this process to exit before it touches the running copy, then optionally starts the
-//! new one: Windows starts the update card (`apply.rs`), which runs the Inno installer, macOS swaps the `.app` taken off the dmg,
+//! new one: Windows starts the update card (`apply.rs`), which runs the setup, macOS swaps the `.app` taken off the dmg,
 //! Linux swaps the AppImage.
 use std::path::{Path, PathBuf};
 #[cfg(unix)]
@@ -12,7 +12,7 @@ use anyhow::{Context as _, Result};
 /// How this copy was installed, which decides whether it may replace itself.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Install {
-    /// Installed by our Inno setup (its uninstaller sits beside the exe).
+    /// Installed by our setup, or by Inno up to 1.1.x.
     #[cfg(windows)]
     Setup(PathBuf),
     /// An app bundle in a folder this user can write.
@@ -98,16 +98,20 @@ fn beside(path: &Path, name: &str) -> PathBuf {
 fn detect() -> Install {
     match std::env::current_exe() {
         // the fixture server (YTDLPD_UPDATES_API) lets a dev build walk the real install path
-        Ok(exe) => windows_install(exe, std::env::var_os(super::API_ENV).is_some()),
+        Ok(exe) => windows_install(exe, std::env::var_os(super::API_ENV).is_some(), installed),
         Err(_) => Install::Managed,
     }
 }
 
+/// Whether Windows lists an install in this folder: true for our setup's and for Inno's copies.
 #[cfg(windows)]
-fn windows_install(exe: PathBuf, fixtures: bool) -> Install {
-    let installed = exe
-        .parent()
-        .is_some_and(|d| d.join("unins000.exe").exists());
+fn installed(dir: &Path) -> bool {
+    install::system::Pc::real().at(dir).is_some()
+}
+
+#[cfg(windows)]
+fn windows_install(exe: PathBuf, fixtures: bool, registered: impl Fn(&Path) -> bool) -> Install {
+    let installed = exe.parent().is_some_and(registered);
     match installed || fixtures {
         true => Install::Setup(exe),
         false => Install::Managed,
@@ -262,12 +266,16 @@ mod tests {
     }
 
     #[test]
-    fn a_portable_copy_only_links_to_releases() {
+    fn only_the_registered_folder_updates_itself() {
         let dir = tempfile::tempdir().unwrap();
         let exe = dir.path().join("ytdlpd.exe");
+        // neither a portable copy nor Inno's uninstaller says anything, the entry does
         std::fs::write(dir.path().join("portable.txt"), "").unwrap();
-        assert_eq!(windows_install(exe.clone(), false), Install::Managed);
         std::fs::write(dir.path().join("unins000.exe"), "").unwrap();
-        assert_eq!(windows_install(exe.clone(), false), Install::Setup(exe));
+        let managed = windows_install(exe.clone(), false, |_| false);
+        assert_eq!(managed, Install::Managed);
+        std::fs::remove_file(dir.path().join("unins000.exe")).unwrap();
+        let listed = windows_install(exe.clone(), false, |folder| folder == dir.path());
+        assert_eq!(listed, Install::Setup(exe));
     }
 }
