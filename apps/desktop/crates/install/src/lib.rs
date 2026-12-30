@@ -18,10 +18,12 @@ mod tests;
 
 pub use names::{APP, Names, RELEASE, SCHEME, TEST};
 
-use std::ffi::OsStr;
-use std::os::windows::ffi::OsStrExt as _;
-use std::path::Path;
+use std::ffi::{OsStr, OsString};
+use std::os::windows::ffi::{OsStrExt as _, OsStringExt as _};
+use std::path::{Path, PathBuf};
 use std::{fmt, io};
+
+use windows_sys::Win32::Storage::FileSystem::GetLongPathNameW;
 
 /// Why ytdlpd did not get on, or off, the PC.
 #[derive(Debug)]
@@ -83,13 +85,26 @@ fn wide(text: impl AsRef<OsStr>) -> Vec<u16> {
     text.as_ref().encode_wide().chain([0]).collect()
 }
 
-/// Windows paths care neither about case nor about a backslash at the end.
+/// Windows paths care neither about case nor about a backslash at the end, and a folder can go by a
+/// short name too (`C:\PROGRA~1`): a shortcut gives the long one back.
 fn same(a: &Path, b: &Path) -> bool {
-    plain(a) == plain(b)
+    plain(&long(a)) == plain(&long(b))
 }
 
-fn plain(path: &Path) -> std::path::PathBuf {
-    let path: std::path::PathBuf = path.components().collect();
+/// The path with its long names. What is not there keeps the name it was given.
+fn long(path: &Path) -> PathBuf {
+    let named = path.ancestors().find_map(|up| {
+        let (from, mut to) = (wide(up), [0; 1024]);
+        // SAFETY: `from` ends with NUL, and the length of `to` goes with it.
+        let len = unsafe { GetLongPathNameW(from.as_ptr(), to.as_mut_ptr(), to.len() as u32) };
+        let found = to.get(..len as usize).filter(|found| !found.is_empty())?;
+        Some(PathBuf::from(OsString::from_wide(found)).join(path.strip_prefix(up).ok()?))
+    });
+    named.unwrap_or_else(|| path.to_path_buf())
+}
+
+fn plain(path: &Path) -> PathBuf {
+    let path: PathBuf = path.components().collect();
     path.to_string_lossy().to_lowercase().into()
 }
 

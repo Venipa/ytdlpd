@@ -828,6 +828,20 @@ fn the_packaging_can_ask_for_the_files_alone() {
 }
 
 #[test]
+fn a_short_name_is_the_same_path() {
+    let short = Path::new(r"C:\PROGRA~1");
+    if !short.exists() {
+        return; // a drive without short names
+    }
+    let long = PathBuf::from(std::env::var_os("ProgramFiles").unwrap());
+    assert!(crate::same(short, &long));
+    // as after a removal, when the program and its folder are gone
+    let gone = r"no such folder\ytdlpd.exe";
+    assert!(crate::same(&short.join(gone), &long.join(gone)));
+    assert!(!crate::same(&short.join(gone), &long.join("other")));
+}
+
+#[test]
 fn a_folder_goes_after_its_program_has_ended() {
     let base = tempfile::tempdir().unwrap();
     // signs that mean something to cmd
