@@ -46,5 +46,20 @@ From the repo root (output in `apps/desktop/dist/`):
 - Windows x64: `bun run release:win` builds the release exe, stages it with the Python runtime, runs `--self-test` on the staged tree and writes `ytdlpd-<version>-windows-x64-portable.zip` (self-tested again after unpacking) and `ytdlpd-<version>-windows-x64-setup.exe`. Needs Inno Setup 6 (`winget install JRSoftware.InnoSetup`). On the dev box set `CARGO_TARGET_DIR`, `TMP` and `TEMP` to a non-C: drive first.
 - macOS arm64 (run on an Apple Silicon Mac): `bun run release:mac` builds `ytdlpd.app` and `ytdlpd-<version>-macos-arm64.dmg`, ad-hoc signed, and runs `--self-test`. Needs Xcode (command line tools) and bun. Set `CODESIGN_IDENTITY` / `NOTARY_PROFILE` for a signed, notarised build.
 
+## The changelog and a release
+`CHANGELOG.md` in the repo root is what users read: the app shows it in the "What's new" sheet and the GitHub release opens with it. Before a `vX.Y.Z` tag, give it an entry, newest first, in this format and nothing else:
+```
+## 1.2.0 - 2027-01-04
+
+### New
+
+- One sentence in a user's words. No code, no links, no commit names.
+
+### Fixed
+
+- One sentence.
+```
+While the work goes on the date reads `Unreleased`; only a pre-release tag may still have that. The `release` workflow stops when the tag's version (a pre-release: its base version) has no dated entry. The draft release opens with the entry; below it, folded up, stands every `feat`, `fix`, `perf` and untyped or `docs` commit since the last release, then the link GitHub generates. From `apps/desktop`: `bash scripts/release-notes.sh 1.2.0` checks the entry, `bash scripts/release-draft.sh v1.2.0` prints the whole text for an existing tag, `bash scripts/release-notes.test.sh` tests both. The workspace version must have an entry too, or the tests fail.
+
 ## Packaging
 Per OS, producing the installer (on Windows also the portable zip) in `apps/desktop/dist/`: `pwsh scripts/package-windows.ps1` (needs Inno Setup 6), `bash scripts/package-macos.sh` (`.app` + dmg, ad-hoc signed; set `CODESIGN_IDENTITY` and `NOTARY_PROFILE` to ship), `bash scripts/package-linux.sh` (AppImage). A `v*` tag builds them all in `.github/workflows/release.yml`. Third-party licenses: `THIRD-PARTY.md` (regenerate with `python scripts/gen-third-party.py`).

@@ -54,6 +54,8 @@ jobs:
         run: |
           v="${GITHUB_REF_NAME#v}"
           [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]] || { echo "tag $GITHUB_REF_NAME is not vX.Y.Z"; exit 1; }
+          # no build without a CHANGELOG.md entry: the app and the release page show it
+          bash scripts/release-notes.sh "$v" >/dev/null
           names="$(sed -n 's/^name = "\(.*\)"/\1/p' crates/*/Cargo.toml | paste -sd'|' -)"
           perl -0pi -e 's/^version = "[^"]*"/version = "'"$v"'"/m' Cargo.toml
           perl -0pi -e 's/(\[\[package\]\]\nname = "(?:'"$names"')"\nversion = ")[^"]+"/${1}'"$v"'"/g' Cargo.lock
@@ -125,6 +127,10 @@ jobs:
       run:
         working-directory: .
     steps:
+      # first: a checkout cleans the folder; all history, the draft lists the commits since the last release
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: actions/download-artifact@v4
         with:
           path: assets
@@ -150,4 +156,9 @@ jobs:
           test "$(wc -c < assets/SHA256SUMS.txt.sig)" -eq 64
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" assets/* --repo "$GITHUB_REPOSITORY" --draft --generate-notes
+        run: |
+          # the CHANGELOG.md entry and the commits, above the link GitHub generates
+          bash apps/desktop/scripts/release-draft.sh "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md" >> "$GITHUB_STEP_SUMMARY"
+          gh release create "$GITHUB_REF_NAME" assets/* --repo "$GITHUB_REPOSITORY" --draft \
+            --notes-file "$RUNNER_TEMP/notes.md" --generate-notes

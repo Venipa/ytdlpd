@@ -3,9 +3,11 @@ name: ci
 on:
   push:
     branches: [master]
-    paths-ignore: ["**/*.md", "apps/web/**", "apps/extension/**", ".github/workflows/pages.yml", ".github/workflows/extension.yml"]
+    # CHANGELOG.md is part of the app
+    paths: ["**", "!**/*.md", "CHANGELOG.md", "!apps/web/**", "!apps/extension/**", "!.github/workflows/pages.yml", "!.github/workflows/extension.yml"]
   pull_request:
-    paths-ignore: ["**/*.md", "apps/web/**", "apps/extension/**", ".github/workflows/pages.yml", ".github/workflows/extension.yml"]
+    # CHANGELOG.md is part of the app
+    paths: ["**", "!**/*.md", "CHANGELOG.md", "!apps/web/**", "!apps/extension/**", "!.github/workflows/pages.yml", "!.github/workflows/extension.yml"]
   workflow_dispatch:
 
 concurrency:
@@ -49,6 +51,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       # python-build-standalone runtime + pyo3.cfg (the `real-engine` feature links libpython)
       - run: bun scripts/setup.ts
+      - run: bash scripts/release-notes.test.sh
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
