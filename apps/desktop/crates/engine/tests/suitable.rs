@@ -31,6 +31,9 @@ fn matches_without_extracting() {
         .unwrap()
         .unwrap();
     assert_eq!(p.kind, UrlKind::Playlist);
+    // the logo's link: yt-dlp has an extractor for the home feed, which is not one video
+    let home = suitable("https://www.youtube.com/").unwrap().unwrap();
+    assert_eq!(home.kind, UrlKind::Unknown);
     let t = std::time::Instant::now();
     suitable("https://vimeo.com/1").unwrap();
     eprintln!("steady suitable: {:?}", t.elapsed());

@@ -36,7 +36,7 @@ pub fn kind_of(key: &str, url: &str) -> UrlKind {
     if key.ends_with("Tab") {
         // a playing video with a list (or YouTube Music radio) attached: the download takes only
         // the video (`noplaylist`), so the bar treats it as one
-        return if has(&["watch?v=", "&v=", "youtu.be/"]) {
+        return if has(&["watch?v=", "&v=", "youtu.be/"]) || u.ends_with("/live") {
             UrlKind::Video
         } else if has(&["/playlist", "list="]) {
             UrlKind::Playlist
@@ -51,6 +51,15 @@ pub fn kind_of(key: &str, url: &str) -> UrlKind {
         UrlKind::Playlist
     } else if ends(&["Channel", "User", "Profile", "Uploads"]) {
         UrlKind::Channel
+    } else if ends(&[
+        "Recommended",
+        "History",
+        "Search",
+        "SearchURL",
+        "SearchDate",
+    ]) {
+        // a feed or a result list: many videos, none of them meant
+        UrlKind::Unknown
     } else {
         UrlKind::Video
     }
@@ -123,8 +132,36 @@ mod tests {
             UrlKind::Channel
         );
         assert_eq!(
+            kind_of("YoutubeTab", "https://www.youtube.com/SomeName/live"),
+            UrlKind::Video
+        );
+        assert_eq!(
+            kind_of("YoutubeTab", "https://youtube.com/@a/live"),
+            UrlKind::Video
+        );
+        assert_eq!(
             kind_of("YoutubeTab", "https://youtube.com/feed/history"),
             UrlKind::Unknown
+        );
+        assert_eq!(
+            kind_of("YoutubeRecommended", "https://www.youtube.com/"),
+            UrlKind::Unknown
+        );
+        assert_eq!(
+            kind_of(
+                "YoutubeSearchURL",
+                "https://www.youtube.com/results?search_query=x"
+            ),
+            UrlKind::Unknown
+        );
+        assert_eq!(
+            kind_of("NiconicoHistory", "https://www.nicovideo.jp/my/history"),
+            UrlKind::Unknown
+        );
+        // not a feed: the word is not at the end
+        assert_eq!(
+            kind_of("HistoryTopic", "https://history.com/topics/x"),
+            UrlKind::Video
         );
         assert_eq!(
             kind_of("SoundcloudSet", "https://soundcloud.com/a/sets/b"),
