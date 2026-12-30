@@ -15,6 +15,7 @@ mod ticks;
 mod toasts;
 mod update_line;
 mod welcome;
+mod whats_new;
 mod workspace;
 
 pub use root::{Root, UI_FONT};

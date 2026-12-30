@@ -1005,6 +1005,18 @@ impl Downloads {
         }
     }
 
+    /// Whether a row is selected.
+    #[cfg(test)]
+    pub(crate) fn has_selection(&self) -> bool {
+        self.selected.is_some()
+    }
+
+    /// Whether the delete-file dialog is up.
+    #[cfg(test)]
+    pub(crate) fn confirming(&self) -> bool {
+        self.confirm.is_some() || self.bulk_confirm.is_some()
+    }
+
     /// Runs a keyboard action the Workspace forwards.
     pub(crate) fn key(&mut self, key: Key, window: &mut Window, cx: &mut Context<Self>) {
         match key {

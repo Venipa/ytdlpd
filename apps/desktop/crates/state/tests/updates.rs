@@ -28,6 +28,8 @@ struct Rig {
     settings: Entity<AppSettings>,
     launched: Arc<Mutex<Vec<(PathBuf, bool)>>>,
     folder: tempfile::TempDir,
+    io: Io,
+    db: Db,
 }
 
 fn rig(cx: &mut TestAppContext, api: &str, mode: UpdateMode, channel: UpdateChannel) -> Rig {
@@ -49,11 +51,25 @@ fn rig_after(
         io.handle()
             .block_on(db.state_set("updates_last_version", last))
             .unwrap();
-        io.handle()
-            .block_on(db.state_set("updates_last_checked", "5"))
-            .unwrap();
     }
-    let store = Store::with_db(&io, db);
+    rig_on(cx, api, mode, channel, io, db)
+}
+
+/// A rig over an existing database, as the next start of the app finds it.
+fn rig_on(
+    cx: &mut TestAppContext,
+    api: &str,
+    mode: UpdateMode,
+    channel: UpdateChannel,
+    io: Io,
+    db: Db,
+) -> Rig {
+    cx.executor().allow_parking();
+    // the read of the last run is over once this shows up
+    io.handle()
+        .block_on(db.state_set("updates_last_checked", "5"))
+        .unwrap();
+    let store = Store::with_db(&io, db.clone());
     let settings = Settings {
         update_mode: mode,
         update_channel: channel,
@@ -74,10 +90,11 @@ fn rig_after(
     });
     let folder = tempfile::tempdir().unwrap();
     let launched: Arc<Mutex<Vec<(PathBuf, bool)>>> = Arc::default();
-    let (f, api, l) = (
+    let (f, api, l, kept) = (
         folder.path().to_path_buf(),
         api.to_string(),
         launched.clone(),
+        io.clone(),
     );
     let s = settings.clone();
     let updates = cx.new(|cx| {
@@ -94,7 +111,31 @@ fn rig_after(
         settings,
         launched,
         folder,
+        io: kept,
+        db,
     }
+}
+
+/// The version the database says ran last.
+fn stored(r: &Rig) -> Option<String> {
+    r.io.handle()
+        .block_on(r.db.state_get("updates_last_version"))
+        .unwrap()
+}
+
+/// Starts over the database and waits until the last run is read.
+fn start(cx: &mut TestAppContext, io: &Io, db: &Db) -> Rig {
+    let (mode, channel) = (UpdateMode::Manual, UpdateChannel::Stable);
+    let r = rig_on(cx, "", mode, channel, io.clone(), db.clone());
+    settle(cx, "read", |cx| {
+        r.updates.read_with(cx, |u, _| u.last_checked().is_some())
+    });
+    r
+}
+
+fn unseen(cx: &mut TestAppContext, r: &Rig) -> Vec<&'static str> {
+    r.updates
+        .read_with(cx, |u, _| u.unseen().iter().map(|e| e.version).collect())
 }
 
 fn state(cx: &mut TestAppContext, r: &Rig) -> UpdateState {
@@ -383,19 +424,43 @@ fn prereleases_only_on_beta_and_a_channel_switch_checks_again(cx: &mut TestAppCo
 }
 
 #[gpui::test]
-fn the_first_run_of_a_newer_version_says_so_until_dismissed(cx: &mut TestAppContext) {
+fn an_update_is_remembered_until_the_sheet_was_drawn(cx: &mut TestAppContext) {
     let (mode, channel) = (UpdateMode::Manual, UpdateChannel::Stable);
-    for (last, says) in [
-        ("0.0.1", true),
-        (current_version(), false),
-        ("999.0.0", false),
-    ] {
-        let r = rig_after(cx, "", mode, channel, Some(last));
+    let first = rig_after(cx, "", mode, channel, Some("0.0.1"));
+    let (io, db) = (first.io.clone(), first.db.clone());
+    settle(cx, "read", |cx| {
+        first
+            .updates
+            .read_with(cx, |u, _| u.last_checked().is_some())
+    });
+    assert!(unseen(cx, &first).contains(&current_version()));
+    // no window drew it (a minimized start, a quit): the next start still has it
+    assert_eq!(stored(&first).as_deref(), Some("0.0.1"));
+    let next = start(cx, &io, &db);
+    assert!(!unseen(cx, &next).is_empty());
+    assert_eq!(stored(&next).as_deref(), Some("0.0.1"));
+
+    next.updates.update(cx, |u, cx| u.seen(cx));
+    // a window closed and opened again asks the same entity
+    assert!(unseen(cx, &next).is_empty());
+    settle(cx, "stored", |_| {
+        stored(&next).as_deref() == Some(current_version())
+    });
+    let later = start(cx, &io, &db);
+    assert!(unseen(cx, &later).is_empty());
+}
+
+#[gpui::test]
+fn a_first_install_the_same_version_and_a_downgrade_show_nothing(cx: &mut TestAppContext) {
+    let (mode, channel) = (UpdateMode::Manual, UpdateChannel::Stable);
+    for last in [None, Some(current_version()), Some("999.0.0")] {
+        let r = rig_after(cx, "", mode, channel, last);
         settle(cx, "read", |cx| {
             r.updates.read_with(cx, |u, _| u.last_checked().is_some())
         });
-        assert_eq!(r.updates.read_with(cx, |u, _| u.updated()), says, "{last}");
-        r.updates.update(cx, |u, cx| u.dismiss_updated(cx));
-        assert!(!r.updates.read_with(cx, |u, _| u.updated()));
+        assert!(unseen(cx, &r).is_empty(), "{last:?}");
+        settle(cx, "stored at once", |_| {
+            stored(&r).as_deref() == Some(current_version())
+        });
     }
 }

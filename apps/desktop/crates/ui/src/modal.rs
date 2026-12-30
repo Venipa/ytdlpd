@@ -38,6 +38,8 @@ const SCRIM_BLUR: Pixels = px(6.);
 type Dismiss = Rc<dyn Fn(&(), &mut Window, &mut App)>;
 
 thread_local! {
+    /// How many dialogs that Escape closes are up.
+    static OPEN: Cell<usize> = const { Cell::new(0) };
     /// The mark of the dialog rendered last. Dialogs render in the order they stack, so the one
     /// holding this mark is the topmost.
     static LATEST: Cell<u64> = const { Cell::new(0) };
@@ -75,12 +77,24 @@ impl EscapeGuard {
                 dismiss(&(), target, cx);
             }
         });
+        OPEN.with(|open| open.set(open.get() + 1));
         Self {
             mark,
             dismiss,
             _keys: keys,
         }
     }
+}
+
+impl Drop for EscapeGuard {
+    fn drop(&mut self) {
+        OPEN.with(|open| open.set(open.get().saturating_sub(1)));
+    }
+}
+
+/// Whether a menu or a dialog is up, which takes Escape before anything under it.
+pub fn overlaid(cx: &App) -> bool {
+    OPEN.with(Cell::get) > 0 || menu_open(cx)
 }
 
 #[derive(Default)]

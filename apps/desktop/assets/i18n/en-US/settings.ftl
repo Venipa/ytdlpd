@@ -57,6 +57,7 @@ set-theme-light = Light
 set-compact = Compact mode
 set-font-size = Font size
 set-about-version = Version
+set-about-whats-new = What's new
 set-about-license = Licensed under GPL-3.0-or-later.
 set-about-tools = Tools
 set-language-en = English (US)

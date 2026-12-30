@@ -42,6 +42,12 @@ impl Version {
         };
         Some(Self { core, pre })
     }
+
+    /// The release a pre-release leads to: the same numbers without the suffix.
+    pub fn release(mut self) -> Self {
+        self.pre.clear();
+        self
+    }
 }
 
 impl Ord for Version {

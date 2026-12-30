@@ -17,6 +17,7 @@ use super::fields::{self, Field};
 use super::layout::{collapsible, full_bleed, row, section, stacked};
 use super::{Edit, SPONSOR_CATEGORIES, SettingsView, look, tool_key};
 use crate::format;
+use crate::whats_new::ShowWhatsNew;
 
 /// The largest sizes Smaller file offers, as a height (0 keeps the size) and its Fluent key.
 pub(super) const HEIGHTS: [(u32, &str); 6] = [
@@ -1010,6 +1011,19 @@ impl SettingsView {
                         div()
                             .font_features(tabular())
                             .child(env!("CARGO_PKG_VERSION")),
+                        cx,
+                    ),
+                    row(
+                        t!("set-about-whats-new"),
+                        None,
+                        div().debug_selector(|| "about-whats-new".into()).child(
+                            Button::new("open-whats-new")
+                                .outline()
+                                .label(t!("set-open"))
+                                .on_click(|_, window, cx| {
+                                    window.dispatch_action(Box::new(ShowWhatsNew), cx)
+                                }),
+                        ),
                         cx,
                     ),
                     row(

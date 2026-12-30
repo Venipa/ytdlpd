@@ -257,6 +257,7 @@ impl Render for ToastLayer {
         // or on the cards never reaches the row under them
         div()
             .id("toast-stack")
+            .debug_selector(|| "toast-stack".into())
             .absolute()
             .right(theme.metrics.gutter)
             .bottom(px(8.))

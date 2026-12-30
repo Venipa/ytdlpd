@@ -4,6 +4,7 @@
 //! States: idle → checking → available → downloading → ready → installing, or failed (with Try again).
 #[cfg(windows)]
 pub mod apply;
+pub mod changelog;
 mod install;
 mod release;
 #[doc(hidden)]
@@ -147,7 +148,7 @@ pub struct Updates {
     key: String,
     install_on_quit: bool,
     last_checked: Option<i64>,
-    updated: bool,
+    unseen: Vec<changelog::Entry<'static>>,
     updates_itself: bool,
     launch: LaunchFn,
     wishes: (UpdateChannel, UpdateMode),
@@ -222,18 +223,25 @@ impl Updates {
         let read = store.read(|db| async move {
             let checked = db.state_get(LAST_CHECKED).await?;
             let version = db.state_get(LAST_VERSION).await?;
-            if version.as_deref() != Some(current_version()) {
+            // after an update the old version stays stored until a window showed what changed
+            let unseen = match &version {
+                Some(last) if newer(current_version(), last) => {
+                    changelog::between(&changelog::entries(), Some(last), current_version())
+                }
+                _ => Vec::new(),
+            };
+            if unseen.is_empty() && version.as_deref() != Some(current_version()) {
                 db.state_set(LAST_VERSION, current_version()).await?;
             }
-            Ok((checked, version))
+            Ok((checked, unseen))
         });
         cx.spawn(async move |this, cx| {
-            if let Ok((checked, version)) = read.await {
+            if let Ok((checked, unseen)) = read.await {
                 this.update(cx, |this, cx| {
                     this.last_checked = this
                         .last_checked
                         .or_else(|| checked.and_then(|at| at.parse().ok()));
-                    this.updated = version.is_some_and(|v| newer(current_version(), &v));
+                    this.unseen = unseen;
                     cx.notify();
                 })
                 .ok();
@@ -256,7 +264,7 @@ impl Updates {
             key: update_key(),
             install_on_quit: false,
             last_checked: None,
-            updated: false,
+            unseen: Vec::new(),
             updates_itself: install.updates_itself(),
             launch: Arc::new(|path, relaunch, sum| Install::current().launch(path, relaunch, sum)),
             task: None,
@@ -296,14 +304,18 @@ impl Updates {
         self.last_checked
     }
 
-    /// Whether this is the first run of a newer version, until dismissed.
-    pub fn updated(&self) -> bool {
-        self.updated
+    /// What an update brought and no window has shown yet, newest first.
+    pub fn unseen(&self) -> &[changelog::Entry<'static>] {
+        &self.unseen
     }
 
-    /// Hides "Updated to".
-    pub fn dismiss_updated(&mut self, cx: &mut Context<Self>) {
-        self.updated = false;
+    /// A window drew [`Self::unseen`]: this version is the one that ran last from now on.
+    pub fn seen(&mut self, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.unseen).is_empty() {
+            return;
+        }
+        self.store
+            .write(|db| async move { db.state_set(LAST_VERSION, current_version()).await });
         cx.notify();
     }
 

@@ -69,7 +69,7 @@ Built on maple `Metrics::new(14)`. Radius 2px via `ThemeOverrides.radius` (rows,
 Gpui dashed-border support is unverified: Phase 0b spike; fallback is a custom element painting 1px quads.
 
 ## Motion
-maple `motion` presets only. Result card unfold 160 ms ease-out (`Unfold`); ledger fill animates only between ticks (linear 250 ms); toast in and out as maple. Reduced motion disables the unfold, pulse and fill easing. Nothing else moves. Spinner: maple `ui::Spinner` at default size where something loads.
+maple `motion` presets only. Result card unfold 160 ms ease-out (`Unfold`); ledger fill animates only between ticks (linear 250 ms); toast in and out as maple. Reduced motion disables the unfold, pulse and fill easing. The What's new sheet rises and leaves. Nothing else moves. Spinner: maple `ui::Spinner` at default size where something loads.
 
 ## Copy rules
 - Sentence case everywhere. No ALL-CAPS eyebrows. No middle-dot meta strings: metadata lives in separate aligned columns. No arrow-suffixed buttons. Real verbs, say what happened and what to do.
@@ -109,6 +109,21 @@ maple `motion` presets only. Result card unfold 160 ms ease-out (`Unfold`); ledg
 - Filter chips (5B): the chosen chip takes the same filled pill; the others are bare muted text (no border) that light on hover.
 - Tools block at the sidebar foot (owner request): one line per tool (yt-dlp, ffmpeg, ffprobe, JavaScript) with the name, the short version in mono (`short_version`) and a 12px glyph: check (ready, muted), circle-alert (missing or failed, `danger`), refresh (downloading or updating, amber) with the ledger rule as progress under the line. The tooltip lists full versions and the source (Managed, Found on this computer, Custom path, Bundled for yt-dlp). The whole block is one control (hover `table_hover`, focus ring, press scale) that opens Settings > Tools; on the rail it is a wrench with a 6px dot, red when a tool is missing, amber while one is busy. Read from `state::Tools` and the yt-dlp version Settings already holds; nothing new is fetched.
 - Ctrl+1..3 open Downloads, Logs, Settings; the sidebar is a `Navigation` landmark ("Pages"), the Settings pages a `Group`.
+
+### What's new (sheet, after an update)
+```
+| sidebar | list rows stay visible and usable                              |
+|         |----------------------------------------------------------------|
+|         |     What's new in 1.2.0   4 January 2027                     x |
+|         |     New     one sentence per line                              |
+|         |     Fixed   one sentence per line                              |
+|         |     1.1.1   30 December 2026   (every release skipped)         |
+|         |                              [All changes on GitHub] [Close]   |
+```
+- Rises from the bottom edge of the page, beside the sidebar, at most 70% of its height; the releases scroll inside, head and buttons stay. Popover fill, a line on top, a shadow above that ends at the page's edge (lighter on light themes); toasts stand above the sheet; no scrim, not modal (role `Dialog`, named by its title).
+- It stands on the list's own two lines: head and New/Fixed labels on the number column, text on the title column (`rows::NUMBER_AT`, `TITLE_AFTER_NUMBER`). Where the list drops its call numbers, the labels stand above their lines.
+- By itself once after an update, never on Getting ready or in a `--screen` scene; Settings > About > What's new opens it with every release so far.
+- Closes on Escape (before anything else under it), the cross, Close, a press beside it (which still does its work) and a pasted link. Focus goes into it and back; Up, Down, PageUp, PageDown scroll it. Rises over 200 ms, leaves over 120 ms; with reduced motion it is just there.
 
 ### Getting ready (first run, `Destination::Welcome`)
 ```
@@ -253,7 +268,7 @@ Pages and contents:
 - Network: proxy, rate limit, cookies (None, File, From browser) with the Chrome note.
 - Tools: below.
 - Appearance: theme (System, Dark, Light, maple themes), compact mode, font size.
-- About: version, licenses, yt-dlp and tool versions, links.
+- About: version, What's new, licenses, yt-dlp and tool versions, links.
 
 Tools page:
 ```

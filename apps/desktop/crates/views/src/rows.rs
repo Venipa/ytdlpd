@@ -41,6 +41,11 @@ const TITLE_MIN: f32 = 180.;
 const SITE: f32 = 104.;
 const SITE_GAP: f32 = 8.;
 
+/// Where the list's number column starts after the page gutter, and its title column after
+/// that; the "What's new" sheet stands on both.
+pub(crate) const NUMBER_AT: f32 = TICK + GAP;
+pub(crate) const TITLE_AFTER_NUMBER: f32 = ui::CALL_WIDTH + GAP;
+
 /// The row height of the list (headers included, the list is uniform).
 fn height(thumbs: bool) -> gpui::Pixels {
     match thumbs {
@@ -556,7 +561,12 @@ impl Downloads {
                     .px(theme.metrics.gutter)
                     .child(tick)
                     .when(cols.call, |this| {
-                        this.child(CallNumber::new(id.0).selected(selected))
+                        this.child(
+                            div()
+                                .debug_selector(|| "row-call".into())
+                                .flex_none()
+                                .child(CallNumber::new(id.0).selected(selected)),
+                        )
                     })
                     .when(thumbs, |this| {
                         this.child(Thumbnail::new(thumb, px(72.)).audio(s.kind == MediaKind::Audio))
@@ -570,6 +580,7 @@ impl Downloads {
                             .when(!thumbs, |this| this.items_baseline().gap(px(8.)))
                             .child(
                                 div()
+                                    .debug_selector(|| "row-title".into())
                                     .min_w_0()
                                     .truncate()
                                     .when(paused, |this| {

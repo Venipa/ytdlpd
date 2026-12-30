@@ -16,6 +16,7 @@ use input::{
 };
 use router::{Destination, Navigation, NavigationEvent, SettingsPage};
 use state::AppState;
+use state::updates::changelog;
 use ui::{
     Activate, ActiveTheme as _, Deselect, NextField, Perch, PreviousField, ProgressRule, Rule,
     SelectNext, SelectPrevious, Tipped as _, WindowControls,
@@ -23,9 +24,11 @@ use ui::{
 
 use crate::downloads::{Downloads, Key};
 use crate::logs::LogsView;
+use crate::rows::Columns;
 use crate::screens::settings::{SettingsView, page_icon, tool_key};
 use crate::toasts::ToastLayer;
 use crate::welcome;
+use crate::whats_new::{Drawn, ShowWhatsNew, WhatsNew};
 
 /// The sidebar's width, and the icon rail's it folds to in a narrow window.
 const SIDEBAR: f32 = 180.;
@@ -39,6 +42,14 @@ const TOOLS: [ToolKind; 4] = [
     ToolKind::Ffprobe,
     ToolKind::Deno,
 ];
+
+/// Whether the list beside the sidebar is wide enough to show call numbers.
+pub(crate) fn list_shows_numbers(window: &Window, cx: &gpui::App) -> bool {
+    let width = window.viewport_size().width;
+    let sidebar = if width < px(NARROW) { RAIL } else { SIDEBAR };
+    let thumbs = AppState::global(cx).settings.read(cx).get().show_thumbnails;
+    Columns::for_width(width - px(sidebar), cx.theme().metrics.gutter, thumbs).call
+}
 
 /// What the sidebar says about one tool.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -70,7 +81,9 @@ fn mark(tool: &ToolStatus, updating: bool) -> Mark {
 pub struct Workspace {
     navigation: Entity<Navigation>,
     focus: FocusHandle,
-    downloads: Entity<Downloads>,
+    pub(crate) downloads: Entity<Downloads>,
+    /// The "What's new" sheet over the page.
+    pub(crate) sheet: Entity<WhatsNew>,
     logs: Entity<LogsView>,
     toasts: Entity<ToastLayer>,
     settings: Entity<SettingsView>,
@@ -81,6 +94,8 @@ pub struct Workspace {
     pinned: bool,
     /// Whether the start-up tool check has been acted on.
     routed: bool,
+    /// Whether this window has raised the sheet by itself.
+    offered: bool,
     /// Whether the left button went down on the bar and has not moved the window yet.
     grabbed: bool,
     _focus_lost: gpui::Subscription,
@@ -102,8 +117,11 @@ impl Workspace {
         let downloads = cx.new(|cx| Downloads::new(window, cx));
         let logs = cx.new(LogsView::new);
         let settings = cx.new(SettingsView::new);
+        let sheet = cx.new(|cx| WhatsNew::new(window, cx));
         match scene.unwrap_or("downloads") {
             "welcome" => router::navigate(Destination::Welcome, cx),
+            // over the list, as after an update; opened below, once the focus has a home
+            "whats-new" => {}
             "logs" => router::navigate(Destination::Logs, cx),
             other if other.starts_with("update-") => {
                 if let Some(state) = crate::update_line::scene(other) {
@@ -150,6 +168,24 @@ impl Workspace {
         .detach();
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        cx.subscribe(&sheet, |this, _, _: &Drawn, cx| {
+            this.app.updates.update(cx, |u, cx| u.seen(cx));
+        })
+        .detach();
+        // a link pasted into the link field closes the sheet like Ctrl+V on the page
+        let intake = downloads.read(cx).intake.clone();
+        cx.subscribe_in(
+            &intake,
+            window,
+            |this, intake, _: &ui::Pasted, window, cx| {
+                let text = intake.read(cx).text().to_owned();
+                this.sheet.update(cx, |s, cx| s.pasted(&text, window, cx));
+            },
+        )
+        .detach();
+        if scene == Some("whats-new") {
+            sheet.update(cx, |s, cx| s.open(changelog::entries(), window, cx));
+        }
         // a focused part that leaves (a toast timing out under the keyboard) leaves nothing
         // focused, and keys then reach no handler: focus falls back to the closest part still
         // shown, else the workspace, so Tab carries on
@@ -164,6 +200,7 @@ impl Workspace {
             navigation,
             focus,
             downloads,
+            sheet,
             logs,
             toasts,
             settings,
@@ -171,8 +208,32 @@ impl Workspace {
             first_run_done: None,
             pinned: scene.is_some(),
             routed: false,
+            offered: false,
             grabbed: false,
         }
+    }
+
+    /// After an update the sheet rises by itself, once: not in a `--screen` scene, not on
+    /// Getting ready, and only over a page that has settled.
+    fn offer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.offered || self.pinned || !(self.routed || self.first_run_done == Some(true)) {
+            return;
+        }
+        if self.navigation.read(cx).current() == Destination::Welcome
+            || !self.app.downloads.read(cx).loaded()
+        {
+            return;
+        }
+        let unseen = self.app.updates.read(cx).unseen().to_vec();
+        if unseen.is_empty() {
+            return;
+        }
+        self.offered = true;
+        let sheet = self.sheet.clone();
+        // after this frame: an empty list focuses the link field as it first draws
+        window.defer(cx, move |window, cx| {
+            sheet.update(cx, |s, cx| s.open(unseen, window, cx))
+        });
     }
 
     /// Getting ready: the first run shows it and installs what is missing; it leaves by itself when
@@ -577,6 +638,7 @@ impl Workspace {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = *cx.theme();
+        self.offer(window, cx);
         let current = self.navigation.read(cx).current();
         let rail = window.viewport_size().width < px(NARROW);
         let unfinished = self
@@ -620,7 +682,23 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &FirstRow, w, cx| this.key(Key::First, w, cx)))
             .on_action(cx.listener(|this, _: &LastRow, w, cx| this.key(Key::Last, w, cx)))
             .on_action(cx.listener(|this, _: &Activate, w, cx| this.key(Key::Open, w, cx)))
-            .on_action(cx.listener(|this, _: &PasteIntake, w, cx| this.key(Key::Paste, w, cx)))
+            .on_action(cx.listener(|this, _: &PasteIntake, w, cx| {
+                // only the list takes a paste; the sheet steps aside before the link lands
+                if this.navigation.read(cx).current() == Destination::Downloads
+                    && let Some(text) = cx.read_from_clipboard().and_then(|i| i.text())
+                {
+                    this.sheet.update(cx, |s, cx| s.pasted(&text, w, cx));
+                }
+                this.key(Key::Paste, w, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ShowWhatsNew, w, cx| {
+                let all = changelog::between(
+                    &changelog::entries(),
+                    None,
+                    state::updates::current_version(),
+                );
+                this.sheet.update(cx, |s, cx| s.open(all, w, cx));
+            }))
             .on_action(
                 cx.listener(|this, _: &FocusIntake, w, cx| this.key(Key::FocusIntake, w, cx)),
             )
@@ -729,11 +807,28 @@ impl Render for Workspace {
                             .flex_1()
                             .min_w_0()
                             .child(self.page(current, cx))
-                            // toasts lie over the page's bottom right; Downloads shows them as a
-                            // line in its status bar instead, so nothing covers its rows
-                            .when(current != Destination::Downloads, |this| {
-                                this.child(self.toasts.clone())
-                            }),
+                            // one column over the page: toasts at the bottom right of what the
+                            // sheet leaves free, and the sheet's shadow ends where the page does
+                            .child(
+                                div()
+                                    .absolute()
+                                    .inset_0()
+                                    .overflow_hidden()
+                                    .flex()
+                                    .flex_col()
+                                    .child(
+                                        div()
+                                            .relative()
+                                            .flex_1()
+                                            .min_h_0()
+                                            // Downloads shows toasts as a line in its status bar
+                                            // instead, so nothing covers its rows
+                                            .when(current != Destination::Downloads, |this| {
+                                                this.child(self.toasts.clone())
+                                            }),
+                                    )
+                                    .child(self.sheet.clone()),
+                            ),
                     ),
             )
     }
