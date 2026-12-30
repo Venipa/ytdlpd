@@ -26,7 +26,8 @@ async function render() {
   const state = r?.ok ? r.state : "offline";
   if (state === "ready") {
     head("", t("popup_connected"));
-    $("version").textContent = "v" + chrome.runtime.getManifest().version;
+    const m = chrome.runtime.getManifest();
+    $("version").textContent = "v" + (m.version_name ?? m.version);
     only("ready");
     hasKey = !!r.key;
     return readyView();

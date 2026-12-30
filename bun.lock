@@ -10,7 +10,6 @@
     },
     "apps/extension": {
       "name": "@ytdlpd/extension",
-      "version": "0.1.0",
     },
     "apps/web": {
       "name": "@ytdlpd/web",

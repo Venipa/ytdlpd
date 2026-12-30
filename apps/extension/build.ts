@@ -2,11 +2,13 @@
 // dist/ytdlpd-chrome.crx, dist/ytdlpd-chrome.zip (the folder, for Load unpacked) and dist/ytdlpd-firefox.xpi
 // (unsigned; Firefox release builds need AMO signing).
 // The signing key comes from env CRX_KEY_PEM, else the dev key in F:\tmp\ytdlpd-rs (generated once, never committed).
+// The version is the app's: env YTDLPD_VERSION (the release tag), else apps/desktop/Cargo.toml.
 // --unsigned (CI without the key, e.g. pull requests from forks): no crx, no id check, no `key` in the manifest.
 import { createPrivateKey, createPublicKey, generateKeyPairSync } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { extensionId, packCrx, zip } from "./crx";
+import { appVersion, versionOf } from "./version";
 
 const root = import.meta.dir;
 const dist = join(root, "dist");
@@ -62,12 +64,11 @@ cpSync(join(root, "_locales"), join(out, "_locales"), { recursive: true });
 cpSync(join(root, "..", "..", "icons", "ytdlpd", "web", "icon-192.png"), join(out, "icon.png"));
 
 const manifest = JSON.parse(readFileSync(join(root, "manifest.chrome.json"), "utf8"));
-const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
-manifest.version = pkg.version;
+Object.assign(manifest, versionOf(process.env.YTDLPD_VERSION || appVersion(readFileSync(join(root, "..", "desktop", "Cargo.toml"), "utf8"))));
 
 // Firefox: the same bundle, an event page instead of a service worker, and its own id
 cpSync(out, ff, { recursive: true });
-const { minimum_chrome_version: _chrome, ...common } = manifest;
+const { minimum_chrome_version: _chrome, version_name: _name, ...common } = manifest;
 const firefox = {
   ...common,
   background: { scripts: ["background.js"], type: "module" },

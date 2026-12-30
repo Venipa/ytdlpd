@@ -8,6 +8,7 @@
 ### Fixed
 
 - Info files written by yt-dlp no longer contain cookies.
+- The browser extension has the same version number as the app. It always said 0.1.0 before.
 
 ## 1.1.1 - 2026-12-30
 

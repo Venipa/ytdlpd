@@ -44,6 +44,8 @@ jobs:
     env:
       # the release signing key (its id is the one in CHROME_IDS); absent on forks, then the build is unsigned
       CRX_KEY_PEM: ${{ secrets.CRX_KEY_PEM }}
+      # a release build carries the tag's version, every other one the version in apps/desktop/Cargo.toml
+      YTDLPD_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
     steps:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
@@ -57,11 +59,11 @@ jobs:
         run: bun build.ts --unsigned
       - name: version
         id: v
-        run: echo "version=$(jq -r .version package.json)" >> "$GITHUB_OUTPUT"
+        run: echo "version=$(jq -r '.version_name // .version' dist/chrome/manifest.json)" >> "$GITHUB_OUTPUT"
       - name: source zip
         working-directory: .
-        # tracked files only: no dist, no node_modules, never a key
-        run: git archive --format=zip --prefix=ytdlpd-extension/ -o "apps/extension/dist/ytdlpd-extension-${{ steps.v.outputs.version }}-source.zip" HEAD apps/extension
+        # tracked files only: no dist, no node_modules, never a key; with what build.ts --unsigned reads outside the folder
+        run: git archive --format=zip --prefix=ytdlpd-extension/ -o "apps/extension/dist/ytdlpd-extension-${{ steps.v.outputs.version }}-source.zip" HEAD apps/extension apps/desktop/Cargo.toml icons/ytdlpd/web/icon-192.png LICENSE
       - uses: actions/upload-artifact@v4
         with:
           name: ytdlpd-extension-${{ steps.v.outputs.version }}
