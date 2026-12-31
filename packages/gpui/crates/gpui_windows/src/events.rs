@@ -92,7 +92,14 @@ impl WindowsWindowInner {
             // whichever window was active before the click. If that handler consumes the
             // press, `DefWindowProc` never sees it, so the window is never activated at all.
             // So, let's eagerly activate the window.
-            WM_MOUSEACTIVATE => Some(MA_ACTIVATE as isize),
+            // ytdlpd: but a window made not to activate (the drop shelf) stays that way on a click
+            WM_MOUSEACTIVATE => {
+                let ex = unsafe { get_window_long(handle, GWL_EXSTYLE) } as u32;
+                Some(match ex & WS_EX_NOACTIVATE.0 {
+                    0 => MA_ACTIVATE,
+                    _ => MA_NOACTIVATE,
+                } as isize)
+            }
             WM_ACTIVATE => self.handle_activate_msg(wparam),
             WM_CREATE => self.handle_create_msg(handle),
             WM_MOVE => self.handle_move_msg(handle, lparam),
