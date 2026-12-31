@@ -302,6 +302,12 @@ fn follow(cx: &mut App) {
         watcher.looking = None;
         close(cx);
         end_preview(cx);
+        // what it still showed would open a window again
+        let shelf = AppState::global(cx).shelf;
+        shelf.update(cx, |s, cx| {
+            s.cancel(cx);
+            s.close(cx);
+        });
     }
 }
 
@@ -785,6 +791,45 @@ mod tests {
             assert!(closed_one_of_ours(id, cx));
             assert!(!closed_one_of_ours(id, cx));
         });
+    }
+
+    /// Else the next progress of a download brings back what was switched off.
+    #[gpui::test]
+    fn switched_off_the_shelf_forgets_its_list(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        let dir = tempfile::tempdir().unwrap();
+        let app = cx.update(|cx| {
+            let args = state::InitArgs {
+                data_dir: Some(dir.path().to_path_buf()),
+                backend: Some(Arc::new(state::FakeBackend::manual())),
+                tools: Some(Arc::new(state::FakeTools::new(None, false))),
+                ..Default::default()
+            };
+            let app = state::init(args, cx).unwrap();
+            install(cx);
+            app
+        });
+        while !cx.update(|cx| app.downloads.read(cx).loaded()) {
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let set = |cx: &mut gpui::TestAppContext, change: fn(&mut ShelfSettings)| {
+            app.settings
+                .update(cx, |s, cx| s.update(|s| change(&mut s.shelf), cx));
+            cx.run_until_parked();
+        };
+        set(cx, |shelf| shelf.after = domain::ShelfAfter::Stay);
+        app.shelf.update(cx, |s, cx| {
+            s.set_screen(Bounds::new(
+                point(px(0.), px(0.)),
+                size(px(1920.), px(1040.)),
+            ));
+            assert!(s.offer(vec!["https://a.example/v".into()], cx));
+            s.drop_at(point(px(1900.), px(10.)), cx);
+        });
+        assert_eq!(app.shelf.read_with(cx, |s, _| s.phase()), Phase::Stay);
+        set(cx, |shelf| shelf.on = false);
+        assert_eq!(app.shelf.read_with(cx, |s, _| s.phase()), Phase::Hidden);
     }
 
     #[test]
