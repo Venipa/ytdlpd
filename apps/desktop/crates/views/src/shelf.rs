@@ -850,19 +850,12 @@ impl Render for ShelfView {
         let Some(content) = self.scene.clone().or_else(|| self.shown.clone()) else {
             return root;
         };
+        // Try it starts to slide once its window is there to be seen
+        if self.preview && self.origin.is_none() {
+            return root;
+        }
         let layout = content.layout().clone();
-        let mut parts = vec![
-            at(layout.shelf)
-                // a see-through or blurred theme has nothing of its own behind this window
-                .bg(gpui::Hsla {
-                    a: 1.0,
-                    ..theme.secondary
-                })
-                .border_1()
-                .border_color(theme.muted)
-                .rounded(theme.radius)
-                .into_any_element(),
-        ];
+        let mut parts = Vec::new();
         match &content {
             Content::Held {
                 header,
@@ -903,16 +896,77 @@ impl Render for ShelfView {
             }
             Content::Stay { lines, .. } => parts.extend(self.stay(&layout, lines, cx)),
         }
-        // how far the whole shelf has to go to be past the window's edge it came from
         let (window_size, shelf) = (layout.window.size, layout.shelf);
+        let below = window_size.height - shelf.bottom();
+        // hung from the header's side, so the box can grow over the choices without moving them
+        let inside = div()
+            .absolute()
+            .left(-shelf.left())
+            .w(window_size.width)
+            .h(window_size.height)
+            .children(parts);
+        let shelf_box = div()
+            .debug_selector(|| "shelf-box".into())
+            .absolute()
+            .left(shelf.left())
+            .w(shelf.size.width)
+            .h(shelf.size.height)
+            .overflow_hidden()
+            .child(
+                div()
+                    .absolute()
+                    .size_full()
+                    // a see-through or blurred theme has nothing of its own behind this window
+                    .bg(gpui::Hsla {
+                        a: 1.0,
+                        ..theme.secondary
+                    })
+                    .border_1()
+                    .border_color(theme.muted)
+                    .rounded(theme.radius),
+            );
+        let shelf_box = match layout.header_at_bottom {
+            true => shelf_box.bottom(below).child(inside.bottom(-below)),
+            false => shelf_box.top(shelf.top()).child(inside.top(-shelf.top())),
+        };
+        let still = cx.reduce_motion() || (self.scene.is_some() && !self.preview);
+        let choices = matches!(&content, Content::Held { rows, .. } if !rows.is_empty());
+        let shelf_box = match choices && !out && !still {
+            true => {
+                let least = layout.header.size.height + px(2.);
+                shelf_box
+                    .with_animation(
+                        "shelf-unfold",
+                        Animation::new(SLIDE).with_easing(ease_out_cubic),
+                        move |shelf_box, delta| {
+                            shelf_box.h(least + (shelf.size.height - least) * delta)
+                        },
+                    )
+                    .into_any_element()
+            }
+            false => shelf_box.into_any_element(),
+        };
+        // the window follows a new layout a moment later: until then the shelf stands where it
+        // does on the screen
+        let late = match self.origin {
+            Some(origin) if self.scene.is_none() => layout.window.origin - origin,
+            _ => Point::default(),
+        };
+        // how far the whole shelf has to go to be past the window's edge it came from
         let away = match layout.slide_from {
             Edge::Left => point(-shelf.right(), px(0.)),
             Edge::Right => point(window_size.width - shelf.left(), px(0.)),
             Edge::Top => point(px(0.), -shelf.bottom()),
             Edge::Bottom => point(px(0.), window_size.height - shelf.top()),
         };
-        let body = div().absolute().size_full().children(parts);
-        if cx.reduce_motion() || (self.scene.is_some() && !self.preview) {
+        let body = div()
+            .absolute()
+            .left(late.x)
+            .top(late.y)
+            .w(window_size.width)
+            .h(window_size.height)
+            .child(shelf_box);
+        if still {
             return root.child(body);
         }
         root.child(body.with_animation(
@@ -920,7 +974,8 @@ impl Render for ShelfView {
             Animation::new(SLIDE).with_easing(ease_out_cubic),
             move |body, delta| {
                 let gone = if out { delta } else { 1.0 - delta };
-                body.left(away.x * gone).top(away.y * gone)
+                body.left(late.x + away.x * gone)
+                    .top(late.y + away.y * gone)
             },
         ))
     }

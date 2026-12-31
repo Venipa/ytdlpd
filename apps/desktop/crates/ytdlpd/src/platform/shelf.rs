@@ -23,6 +23,7 @@ use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
 use windows_sys::Win32::Graphics::Dwm::{DWMWA_TRANSITIONS_FORCEDISABLED, DwmSetWindowAttribute};
 use windows_sys::Win32::Graphics::Gdi::{
     GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+    RDW_INVALIDATE, RDW_UPDATENOW, RedrawWindow,
 };
 use windows_sys::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
@@ -553,6 +554,8 @@ fn window(
         display_id: Some(display),
         window_background: WindowBackgroundAppearance::Transparent,
         app_id: Some("ytdlpd".into()),
+        // it never has the focus, and gpui holds such a window to 30 frames a second otherwise
+        inactive_frame_interval: None,
         ..Default::default()
     };
     let handle = cx
@@ -588,6 +591,16 @@ fn place(handle: WindowHandle<ShelfView>, bounds: Bounds<Pixels>, scale: f32, cx
                 cx.notify();
             })
             .ok();
+        // a moved window shows its old picture until it is drawn again, so not a frame later
+        // SAFETY: as in `show_at`.
+        unsafe {
+            RedrawWindow(
+                hwnd as HWND,
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                RDW_INVALIDATE | RDW_UPDATENOW,
+            );
+        }
     })
     .detach();
 }

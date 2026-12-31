@@ -330,7 +330,8 @@ fn a_pointer_that_moves_on_the_card_holds_it(cx: &mut TestAppContext) {
     let (_, cx) = rig.open(cx);
     enter(cx, point(px(5.), px(5.)), LINK);
     drop_at(cx, point(px(5.), px(5.)));
-    cx.run_until_parked();
+    // the card has come all the way out
+    rest(cx);
     cx.simulate_mouse_move(point(px(100.), px(30.)), None, Default::default());
     wait(cx, CONFIRM);
     wait(cx, SLIDE);
@@ -388,8 +389,15 @@ fn a_preview_shows_the_header_takes_no_drop_and_leaves_by_itself(cx: &mut TestAp
         ending: None,
     });
     {
-        let (_, cx) = cx.add_window_view(|window, cx| {
+        let (view, cx) = cx.add_window_view(|window, cx| {
             ShelfView::preview(layout, domain::Preset::DEFAULT, window, cx)
+        });
+        cx.run_until_parked();
+        // it does not start behind a window nobody sees yet
+        assert!(cx.debug_bounds("shelf-header").is_none());
+        view.update(cx, |view, cx| {
+            view.placed(point(px(1560.), px(0.)));
+            cx.notify();
         });
         cx.run_until_parked();
         assert!(cx.debug_bounds("shelf-header").is_some());
@@ -403,4 +411,59 @@ fn a_preview_shows_the_header_takes_no_drop_and_leaves_by_itself(cx: &mut TestAp
     cx.executor().advance_clock(super::PREVIEW + SLIDE * 2);
     cx.run_until_parked();
     assert!(closed(cx));
+}
+
+/// Lets a running animation end: they run on the real clock.
+fn rest(cx: &mut VisualTestContext) {
+    std::thread::sleep(SLIDE + Duration::from_millis(20));
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn the_choices_unfold_from_the_header_and_never_move(cx: &mut TestAppContext) {
+    for y in [0.0, 0.855] {
+        let rig = rig(cx);
+        rig.settings(cx, |s| s.place.y = y);
+        let (_, cx) = rig.open(cx);
+        enter(cx, point(px(5.), px(5.)), LINK);
+        rest(cx);
+        wait(cx, STEP);
+        let shelf = rig.layout(cx).shelf;
+        let first = cx.debug_bounds("shelf-box").expect("drawn");
+        let choice = cx.debug_bounds("shelf-choice-0").expect("drawn");
+        assert!(first.size.height < shelf.size.height, "{first:?}");
+        match y > 0.5 {
+            true => assert_eq!(first.bottom(), shelf.bottom()),
+            false => assert_eq!(first.top(), shelf.top()),
+        }
+        rest(cx);
+        assert_eq!(cx.debug_bounds("shelf-box"), Some(shelf));
+        assert_eq!(cx.debug_bounds("shelf-choice-0"), Some(choice));
+        cx.update(|window, _| window.remove_window());
+    }
+}
+
+#[gpui::test]
+fn the_shelf_stands_still_until_its_window_has_grown(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    // in a lower corner the window grows upwards
+    rig.settings(cx, |s| s.place.y = 0.855);
+    let (view, cx) = rig.open(cx);
+    enter(cx, point(px(5.), px(5.)), LINK);
+    let before = rig.layout(cx).window.origin;
+    view.update(cx, |view, _| view.placed(before));
+    rest(cx);
+    let header = cx.debug_bounds("shelf-header").expect("drawn").origin;
+    wait(cx, STEP);
+    let grown = rig.layout(cx).window.origin;
+    assert!(grown.y < before.y);
+    assert_eq!(cx.debug_bounds("shelf-header").unwrap().origin, header);
+    view.update(cx, |view, cx| {
+        view.placed(grown);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let now = cx.debug_bounds("shelf-header").unwrap().origin;
+    assert_eq!(grown + now, before + header);
 }
