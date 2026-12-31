@@ -1328,6 +1328,8 @@ pub struct Window {
     pub(crate) handle: AnyWindowHandle,
     pub(crate) invalidator: WindowInvalidator,
     pub(crate) removed: bool,
+    // ytdlpd: see set_drop_activates
+    drop_activates: bool,
     pub(crate) platform_window: Box<dyn PlatformWindow>,
     pub(crate) display_id: Option<DisplayId>,
     pub(crate) display_observers: SubscriberSet<(), AnyObserver>,
@@ -2340,6 +2342,7 @@ impl Window {
             long_press_timer: None,
             long_press_capture: None,
             refreshing: false,
+            drop_activates: true,
             drawn_frames: 0,
             faded_views: Vec::new(),
             activation_observers: SubscriberSet::new(),
@@ -6316,22 +6319,13 @@ impl Window {
             // to internal drag and drop events.
             PlatformInput::FileDrop(file_drop) => match file_drop {
                 FileDropEvent::Entered { position, paths } => {
-                    self.mouse_position = position;
-                    let source_window = self.handle.window_id();
-                    if !cx.restore_platform_drag(source_window) && cx.active_drag.is_none() {
-                        cx.active_drag = Some(AnyDrag {
-                            value: Arc::new(paths.clone()),
-                            view: cx.new(|_| paths).into(),
-                            cursor_offset: position,
-                            cursor_style: None,
-                            external_payload_source: None,
-                        });
-                    }
-                    PlatformInput::MouseMove(MouseMoveEvent {
-                        position,
-                        pressed_button: Some(MouseButton::Left),
-                        modifiers: Modifiers::default(),
-                    })
+                    let value: Arc<dyn Any> = Arc::new(paths.clone());
+                    self.external_drag_entered(position, value, cx.new(|_| paths).into(), cx)
+                }
+                // ytdlpd: links and text take the same way as files
+                FileDropEvent::EnteredLinks { position, links } => {
+                    let value: Arc<dyn Any> = Arc::new(links.clone());
+                    self.external_drag_entered(position, value, cx.new(|_| links).into(), cx)
                 }
                 FileDropEvent::Pending { position } => {
                     self.mouse_position = position;
@@ -6342,7 +6336,10 @@ impl Window {
                     })
                 }
                 FileDropEvent::Submit { position } => {
-                    cx.activate(true);
+                    // ytdlpd: a window can take a drop without the app coming to the front
+                    if self.drop_activates {
+                        cx.activate(true);
+                    }
                     self.mouse_position = position;
                     PlatformInput::MouseUp(MouseUpEvent {
                         button: MouseButton::Left,
@@ -7324,6 +7321,37 @@ impl Window {
         );
         cx.defer(move |_| activate());
         subscription
+    }
+
+    /// ytdlpd: whether a drop onto this window brings the app to the front (the default).
+    pub fn set_drop_activates(&mut self, activates: bool) {
+        self.drop_activates = activates;
+    }
+
+    // ytdlpd: one drag entering, whatever it carries
+    fn external_drag_entered(
+        &mut self,
+        position: Point<Pixels>,
+        value: Arc<dyn Any>,
+        view: AnyView,
+        cx: &mut App,
+    ) -> PlatformInput {
+        self.mouse_position = position;
+        let source_window = self.handle.window_id();
+        if !cx.restore_platform_drag(source_window) && cx.active_drag.is_none() {
+            cx.active_drag = Some(AnyDrag {
+                value,
+                view,
+                cursor_offset: position,
+                cursor_style: None,
+                external_payload_source: None,
+            });
+        }
+        PlatformInput::MouseMove(MouseMoveEvent {
+            position,
+            pressed_button: Some(MouseButton::Left),
+            modifiers: Modifiers::default(),
+        })
     }
 
     /// Focus the current window and bring it to the foreground at the platform level.

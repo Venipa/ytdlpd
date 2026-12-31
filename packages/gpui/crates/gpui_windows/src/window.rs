@@ -1163,7 +1163,11 @@ impl accesskit::ActionHandler for A11yActionHandler {
 }
 
 #[implement(IDropTarget)]
-struct WindowsDragDropHandler(pub Rc<WindowsWindowInner>);
+struct WindowsDragDropHandler(
+    pub Rc<WindowsWindowInner>,
+    // ytdlpd: what DragEnter answered; DragOver and Drop keep to it
+    Cell<DROPEFFECT>,
+);
 
 impl WindowsDragDropHandler {
     fn handle_drag_drop(&self, input: PlatformInput) {
@@ -1193,8 +1197,17 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
                 tymed: TYMED_HGLOBAL.0 as _,
             };
             let cursor_position = POINT { x: pt.x, y: pt.y };
+            let allowed = *pdweffect;
+            // ytdlpd: links and text, when there are no files
+            let links = if idata_obj.QueryGetData(&config as _) == S_OK {
+                None
+            } else {
+                crate::dragged_links::dragged_links(idata_obj)
+            };
+            self.1.set(DROPEFFECT_NONE);
             if idata_obj.QueryGetData(&config as _) == S_OK {
                 *pdweffect = DROPEFFECT_COPY;
+                self.1.set(DROPEFFECT_COPY);
                 let Some(mut idata) = idata_obj.GetData(&config as _).log_err() else {
                     return Ok(());
                 };
@@ -1223,6 +1236,21 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
                     paths: ExternalPaths(paths),
                 });
                 self.handle_drag_drop(input);
+            } else if let Some(links) = links {
+                // a browser may allow only "link" for an address
+                *pdweffect = if (allowed & DROPEFFECT_COPY) != DROPEFFECT_NONE {
+                    DROPEFFECT_COPY
+                } else {
+                    allowed & DROPEFFECT_LINK
+                };
+                self.1.set(*pdweffect);
+                let mut at = cursor_position;
+                ScreenToClient(self.0.hwnd, &mut at).ok().log_err();
+                let scale_factor = self.0.state.scale_factor.get();
+                self.handle_drag_drop(PlatformInput::FileDrop(FileDropEvent::EnteredLinks {
+                    position: logical_point(at.x as f32, at.y as f32, scale_factor),
+                    links,
+                }));
             } else {
                 *pdweffect = DROPEFFECT_NONE;
             }
@@ -1242,7 +1270,7 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
     ) -> windows::core::Result<()> {
         let mut cursor_position = POINT { x: pt.x, y: pt.y };
         unsafe {
-            *pdweffect = DROPEFFECT_COPY;
+            *pdweffect = self.1.get();
             self.0
                 .drop_target_helper
                 .DragOver(&cursor_position, *pdweffect)
@@ -1259,7 +1287,9 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
                 scale_factor,
             ),
         });
-        self.handle_drag_drop(input);
+        if self.1.get() != DROPEFFECT_NONE {
+            self.handle_drag_drop(input);
+        }
 
         Ok(())
     }
@@ -1284,7 +1314,7 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
         let idata_obj = pdataobj.ok()?;
         let mut cursor_position = POINT { x: pt.x, y: pt.y };
         unsafe {
-            *pdweffect = DROPEFFECT_COPY;
+            *pdweffect = self.1.get();
             self.0
                 .drop_target_helper
                 .Drop(idata_obj, &cursor_position, *pdweffect)
@@ -1301,7 +1331,9 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
                 scale_factor,
             ),
         });
-        self.handle_drag_drop(input);
+        if self.1.get() != DROPEFFECT_NONE {
+            self.handle_drag_drop(input);
+        }
 
         Ok(())
     }
@@ -1536,7 +1568,7 @@ fn get_module_handle() -> HMODULE {
 
 fn register_drag_drop(window: &Rc<WindowsWindowInner>) -> Result<()> {
     let window_handle = window.hwnd;
-    let handler = WindowsDragDropHandler(window.clone());
+    let handler = WindowsDragDropHandler(window.clone(), Cell::new(DROPEFFECT_NONE));
     // The lifetime of `IDropTarget` is handled by Windows, it won't release until
     // we call `RevokeDragDrop`.
     // So, it's safe to drop it here.

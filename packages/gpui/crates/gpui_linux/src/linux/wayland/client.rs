@@ -93,7 +93,10 @@ use crate::linux::{
     keystroke_from_xkb, keystroke_underlying_dead_key, modifiers_from_xkb, new_xkb_context,
     open_uri_internal, read_fd_with_timeout, reveal_path_internal,
     wayland::{
-        clipboard::{Clipboard, DataOffer, FILE_LIST_MIME_TYPE, TEXT_MIME_TYPES},
+        clipboard::{
+            ALLOWED_TEXT_MIME_TYPES, Clipboard, DataOffer, FILE_LIST_MIME_TYPE, HTML_MIME_TYPE,
+            TEXT_MIME_TYPES,
+        },
         cursor::Cursor,
         serial::{Serial, SerialKind, SerialTracker},
         to_shape,
@@ -435,6 +438,12 @@ pub(crate) struct WaylandClientState {
     ime_enabled: Option<bool>,
 }
 
+// ytdlpd: what a drag turned out to carry
+enum Dragged {
+    Files(gpui::ExternalPaths),
+    Links(gpui::ExternalLinks),
+}
+
 struct DragState<DataOffer = wl_data_offer::WlDataOffer, Window = WaylandWindowStatePtr> {
     data_offer: Option<DataOffer>,
     window: Option<Window>,
@@ -509,7 +518,7 @@ where
         data_offer: DataOffer,
         window: Window,
         position: Point<Pixels>,
-        paths: gpui::ExternalPaths,
+        dropped: Dragged,
     ) -> Option<(Window, PlatformInput)> {
         if !self.is_uri_read_current(generation) {
             data_offer.destroy();
@@ -519,10 +528,11 @@ where
         self.data_offer = Some(data_offer);
         self.window = Some(window.clone());
         self.position = position;
-        Some((
-            window,
-            PlatformInput::FileDrop(FileDropEvent::Entered { position, paths }),
-        ))
+        let event = match dropped {
+            Dragged::Files(paths) => FileDropEvent::Entered { position, paths },
+            Dragged::Links(links) => FileDropEvent::EnteredLinks { position, links },
+        };
+        Some((window, PlatformInput::FileDrop(event)))
     }
 }
 
@@ -3015,17 +3025,37 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
                     const ACTIONS: DndAction = DndAction::Copy;
                     data_offer.set_actions(ACTIONS, ACTIONS);
 
-                    let pipe = Pipe::new().unwrap();
-                    data_offer.receive(FILE_LIST_MIME_TYPE.to_string(), unsafe {
-                        BorrowedFd::borrow_raw(pipe.write.as_raw_fd())
+                    // ytdlpd: the url list, the text and the HTML, those of them that are offered
+                    let offered = state
+                        .data_offers
+                        .iter()
+                        .find(|offer| offer.inner.id() == data_offer.id());
+                    let has = |mime: &&str| offered.is_some_and(|o| o.has_mime_type(mime));
+                    let wanted = [
+                        // asked for when the offer is unknown, as before
+                        (offered.is_none() || has(&FILE_LIST_MIME_TYPE))
+                            .then_some(FILE_LIST_MIME_TYPE),
+                        ALLOWED_TEXT_MIME_TYPES.into_iter().find(has),
+                        Some(HTML_MIME_TYPE).filter(has),
+                    ];
+                    let reads = wanted.map(|mime| {
+                        let mime = mime?;
+                        let pipe = Pipe::new().unwrap();
+                        data_offer.receive(mime.to_string(), unsafe {
+                            BorrowedFd::borrow_raw(pipe.write.as_raw_fd())
+                        });
+                        drop(pipe.write);
+                        Some(pipe.read)
                     });
-                    let fd = pipe.read;
-                    drop(pipe.write);
 
-                    let read_task = state.common.borrow().background_executor.spawn(async {
-                        let buffer = read_fd_with_timeout(fd, PIPE_READ_TIMEOUT)?;
-                        let text = String::from_utf8(buffer)?;
-                        anyhow::Ok(text)
+                    let read_task = state.common.borrow().background_executor.spawn(async move {
+                        reads.map(|fd| {
+                            read_fd_with_timeout(fd?, PIPE_READ_TIMEOUT)
+                                .inspect_err(|err| {
+                                    log::error!("error reading drag and drop pipe: {err:?}")
+                                })
+                                .ok()
+                        })
                     });
 
                     let this = this.clone();
@@ -3035,16 +3065,14 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
                         .foreground_executor
                         .clone()
                         .spawn(async move {
-                            let file_list = match read_task.await {
-                                Ok(list) => list,
-                                Err(err) => {
-                                    log::error!("error reading drag and drop pipe: {err:?}");
-                                    return;
-                                }
-                            };
+                            let [uris, text, html] = read_task.await;
 
-                            let paths: SmallVec<[_; 2]> = file_list
-                                .lines()
+                            let paths: SmallVec<[_; 2]> = uris
+                                .as_deref()
+                                .and_then(|list| str::from_utf8(list).log_err())
+                                .into_iter()
+                                .flat_map(str::lines)
+                                .filter(|line| line.starts_with("file:"))
                                 .filter_map(|path| Url::parse(path).log_err())
                                 .filter_map(|url| match url.to_file_path() {
                                     Ok(url) => Some(url),
@@ -3056,11 +3084,20 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
                                 .collect();
                             let position = Point::new(x.into(), y.into());
 
-                            // Prevent dropping text from other programs.
-                            if paths.is_empty() {
+                            let dropped = if paths.is_empty() {
+                                gpui::ExternalLinks::from_unix(
+                                    uris.as_deref(),
+                                    text.as_deref(),
+                                    html.as_deref(),
+                                )
+                                .map(Dragged::Links)
+                            } else {
+                                Some(Dragged::Files(gpui::ExternalPaths(paths)))
+                            };
+                            let Some(dropped) = dropped else {
                                 data_offer.destroy();
                                 return;
-                            }
+                            };
                             let Some(client) = this.0.upgrade() else {
                                 data_offer.destroy();
                                 return;
@@ -3071,7 +3108,7 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
                                 data_offer,
                                 drag_window,
                                 position,
-                                gpui::ExternalPaths(paths),
+                                dropped,
                             );
 
                             drop(state);
@@ -3130,7 +3167,11 @@ impl Dispatch<wl_data_offer::WlDataOffer, ()> for WaylandClientStatePtr {
 
         if let wl_data_offer::Event::Offer { mime_type } = event {
             // Drag and drop
-            if mime_type == FILE_LIST_MIME_TYPE {
+            // ytdlpd: text and HTML drags are taken too
+            if mime_type == FILE_LIST_MIME_TYPE
+                || mime_type == HTML_MIME_TYPE
+                || ALLOWED_TEXT_MIME_TYPES.contains(&mime_type.as_str())
+            {
                 let serial = state.serial_tracker.get(SerialKind::DataDevice);
                 let mime_type = mime_type.clone();
                 data_offer.accept(serial.as_raw(), Some(mime_type));
@@ -3400,7 +3441,9 @@ mod tests {
             data_offer,
             window,
             Point::default(),
-            gpui::ExternalPaths(SmallVec::from_vec(vec![PathBuf::from("/tmp/file")])),
+            Dragged::Files(gpui::ExternalPaths(SmallVec::from_vec(vec![
+                PathBuf::from("/tmp/file"),
+            ]))),
         )
     }
 

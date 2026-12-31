@@ -10,6 +10,7 @@ mod directx_devices;
 mod directx_renderer;
 mod dispatcher;
 mod display;
+mod dragged_links; // ytdlpd
 mod events;
 mod keyboard;
 mod platform;

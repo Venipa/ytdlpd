@@ -26,12 +26,13 @@ use cocoa::{
 use dispatch2::DispatchQueue;
 use gpui::{
     AnyWindowHandle, BackgroundExecutor, Bounds, Capslock, CursorStyle, ExternalDragPayload,
-    ExternalPaths, FileDropEvent, ForegroundExecutor, FrameRequestSource, KeyDownEvent, Keystroke,
-    Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, PlatformAtlas, PlatformDisplay, PlatformFrameSignal, PlatformInput,
-    PlatformInputHandler, PlatformWindow, Point, PromptButton, PromptLevel, RequestFrameOptions,
-    SharedString, Size, SystemWindowTab, WindowAppearance, WindowBackgroundAppearance,
-    WindowBounds, WindowControlArea, WindowKind, WindowParams, WindowVisibility, point, px, size,
+    ExternalLinks, ExternalPaths, FileDropEvent, ForegroundExecutor, FrameRequestSource,
+    KeyDownEvent, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, PlatformAtlas, PlatformDisplay, PlatformFrameSignal,
+    PlatformInput, PlatformInputHandler, PlatformWindow, Point, PromptButton, PromptLevel,
+    RequestFrameOptions, SharedString, Size, SystemWindowTab, WindowAppearance,
+    WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowKind, WindowParams,
+    WindowVisibility, point, px, size,
 };
 #[cfg(any(test, feature = "test-support"))]
 use image::RgbaImage;
@@ -1108,10 +1109,19 @@ impl MacWindow {
                 target_screen,
             );
             assert!(!native_window.is_null());
+            // ytdlpd: links and text beside files
             let () = msg_send![
                 native_window,
                 registerForDraggedTypes:
-                    NSArray::arrayWithObject(nil, NSFilenamesPboardType)
+                    NSArray::arrayWithObjects(
+                        nil,
+                        &[
+                            NSFilenamesPboardType,
+                            ns_string("public.url"),
+                            ns_string("public.utf8-plain-text"),
+                            ns_string("public.html"),
+                        ],
+                    )
             ];
             let () = msg_send![
                 native_window,
@@ -3675,8 +3685,14 @@ extern "C" fn dragging_entered(this: &Object, _: Sel, dragging_info: id) -> NSDr
     let is_source_window = is_drag_from_this_window(this, dragging_info);
     let window_state = unsafe { get_window_state(this) };
     let position = drag_event_position(&window_state, dragging_info);
-    let paths = external_paths_from_event(dragging_info);
-    if let Some(event) = paths.map(|paths| FileDropEvent::Entered { position, paths })
+    let event = external_paths_from_event(dragging_info)
+        .map(|paths| FileDropEvent::Entered { position, paths })
+        // ytdlpd: links and text, when there are no files
+        .or_else(|| {
+            external_links_from_event(dragging_info)
+                .map(|links| FileDropEvent::EnteredLinks { position, links })
+        });
+    if let Some(event) = event
         && send_file_drop_event(window_state, event)
     {
         if is_source_window {
@@ -3728,6 +3744,24 @@ fn external_paths_from_event(dragging_info: *mut Object) -> Option<ExternalPaths
         paths.push(PathBuf::from(path))
     }
     Some(ExternalPaths(paths))
+}
+
+// ytdlpd: the links and text of a drag
+fn external_links_from_event(dragging_info: *mut Object) -> Option<ExternalLinks> {
+    let pasteboard: id = unsafe { msg_send![dragging_info, draggingPasteboard] };
+    let read = |kind: &str| unsafe {
+        let value: id = msg_send![pasteboard, stringForType: ns_string(kind)];
+        (value != nil).then(|| {
+            CStr::from_ptr(NSString::UTF8String(value))
+                .to_string_lossy()
+                .into_owned()
+        })
+    };
+    ExternalLinks::new(
+        read("public.utf8-plain-text"),
+        read("public.html"),
+        read("public.url"),
+    )
 }
 
 extern "C" fn conclude_drag_operation(this: &Object, _: Sel, _: id) {
@@ -3822,7 +3856,7 @@ fn send_file_drop_event(
     file_drop_event: FileDropEvent,
 ) -> bool {
     let external_files_dragged = match file_drop_event {
-        FileDropEvent::Entered { .. } => Some(true),
+        FileDropEvent::Entered { .. } | FileDropEvent::EnteredLinks { .. } => Some(true),
         FileDropEvent::Exited | FileDropEvent::Ended => Some(false),
         _ => None,
     };

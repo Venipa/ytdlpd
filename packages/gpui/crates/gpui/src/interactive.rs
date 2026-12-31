@@ -732,6 +732,92 @@ impl Render for ExternalPaths {
     }
 }
 
+// ytdlpd: links and text dragged in from another program, a payload of its own beside the files.
+/// The most bytes kept of each part of dragged text.
+pub const DRAGGED_LIMIT: usize = 1 << 20;
+
+/// Links or text dragged in from another program. All of it is untrusted.
+#[derive(Debug, Clone, Default, Eq, PartialEq)]
+pub struct ExternalLinks {
+    /// The plain text; the url when the source gave no text.
+    pub text: String,
+    /// The HTML form of the dragged part.
+    pub html: Option<String>,
+    /// The single address of a dragged link.
+    pub url: Option<String>,
+}
+
+impl ExternalLinks {
+    /// Cleans what a platform read. `None` when there is nothing to hand on.
+    pub fn new(text: Option<String>, html: Option<String>, url: Option<String>) -> Option<Self> {
+        fn clean(part: Option<String>) -> Option<String> {
+            let mut part = part?;
+            if let Some(end) = part.find('\0') {
+                part.truncate(end);
+            }
+            if part.len() > DRAGGED_LIMIT {
+                let mut end = DRAGGED_LIMIT;
+                while !part.is_char_boundary(end) {
+                    end -= 1;
+                }
+                part.truncate(end);
+            }
+            (!part.trim().is_empty()).then_some(part)
+        }
+        let url = clean(url)
+            .map(|url| url.trim().to_string())
+            .filter(|url| !url.contains(char::is_whitespace));
+        let html = clean(html);
+        let text = clean(text).or_else(|| url.clone());
+        (text.is_some() || html.is_some()).then(|| Self {
+            text: text.unwrap_or_default(),
+            html,
+            url,
+        })
+    }
+
+    /// From the X11 and Wayland forms: a `text/uri-list` without files, plain text and `text/html`.
+    pub fn from_unix(
+        uri_list: Option<&[u8]>,
+        text: Option<&[u8]>,
+        html: Option<&[u8]>,
+    ) -> Option<Self> {
+        let url = uri_list.map(decode_dragged).and_then(|list| {
+            list.lines()
+                .map(str::trim)
+                .find(|line| {
+                    !line.is_empty() && !line.starts_with('#') && !line.starts_with("file:")
+                })
+                .map(str::to_string)
+        });
+        Self::new(text.map(decode_dragged), html.map(decode_dragged), url)
+    }
+}
+
+/// UTF-8, or UTF-16 with a byte order mark (Firefox offers `text/html` that way).
+fn decode_dragged(bytes: &[u8]) -> String {
+    let bytes = &bytes[..bytes.len().min(2 * DRAGGED_LIMIT)];
+    let wide = |from: fn([u8; 2]) -> u16| {
+        let units: Vec<u16> = bytes[2..]
+            .chunks_exact(2)
+            .map(|pair| from([pair[0], pair[1]]))
+            .collect();
+        String::from_utf16_lossy(&units)
+    };
+    match bytes {
+        [0xff, 0xfe, ..] => wide(u16::from_le_bytes),
+        [0xfe, 0xff, ..] => wide(u16::from_be_bytes),
+        _ => String::from_utf8_lossy(bytes).into_owned(),
+    }
+}
+
+impl Render for ExternalLinks {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        // the platform draws what is dragged
+        Empty
+    }
+}
+
 /// A file drop event from the platform, generated when files are dragged and dropped onto the window.
 #[derive(Debug, Clone)]
 pub enum FileDropEvent {
@@ -741,6 +827,13 @@ pub enum FileDropEvent {
         position: Point<Pixels>,
         /// The paths of the files that are being dragged.
         paths: ExternalPaths,
+    },
+    /// ytdlpd: links or text have entered the window. The other variants follow as for files.
+    EnteredLinks {
+        /// The position of the mouse relative to the window.
+        position: Point<Pixels>,
+        /// What is being dragged.
+        links: ExternalLinks,
     },
     /// The files are being dragged over the window
     Pending {
