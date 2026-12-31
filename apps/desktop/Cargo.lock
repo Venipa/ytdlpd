@@ -6206,6 +6206,7 @@ dependencies = [
  "gpui",
  "install",
  "jiff 0.2.46",
+ "libc",
  "log",
  "notify",
  "reqwest",

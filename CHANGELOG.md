@@ -1,3 +1,9 @@
+## 1.3.0 - Unreleased
+
+### New
+
+- On macOS and Linux, an update now shows the same small window as on Windows, and says so when it could not be installed.
+
 ## 1.2.1 - 2026-12-31
 
 ### New

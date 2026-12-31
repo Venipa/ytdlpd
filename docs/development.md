@@ -46,6 +46,8 @@ From the repo root (output in `apps/desktop/dist/`):
 - Windows x64: `bun run release:win` builds the release exe, stages it with the Python runtime, runs `--self-test` on the staged tree and writes `ytdlpd-<version>-windows-x64-portable.zip` (self-tested again after unpacking) and `ytdlpd-<version>-windows-x64-setup.exe`. The setup is the app's own (`crates/install`), packed from the same stage and checked by unpacking it, so nothing else is needed. A setup built for a local run must have `YTDLPD_SETUP_KIND=test` set, so that it installs "ytdlpd Test" and never meets the installed ytdlpd. On the dev box set `CARGO_TARGET_DIR`, `TMP` and `TEMP` to a non-C: drive first.
 - macOS arm64 (run on an Apple Silicon Mac): `bun run release:mac` builds `ytdlpd.app` and `ytdlpd-<version>-macos-arm64.dmg`, ad-hoc signed, and runs `--self-test`. Needs Xcode (command line tools) and bun. Set `CODESIGN_IDENTITY` / `NOTARY_PROFILE` for a signed, notarised build.
 
+The update card swaps files differently on each system: CI runs `cargo test -p state --lib updates::` and `--test updates` on Ubuntu and macOS too, beside the Windows tests.
+
 ## The changelog and a release
 `CHANGELOG.md` in the repo root is what users read: the app shows it in the "What's new" sheet and the GitHub release opens with it. Before a `vX.Y.Z` tag, give it an entry, newest first, in this format and nothing else:
 ```

@@ -2,7 +2,6 @@
 //! channel, downloads the package for this platform while hashing it, keeps it only when it
 //! matches `SHA256SUMS.txt`, and installs it on Relaunch or when the app quits.
 //! States: idle → checking → available → downloading → ready → installing, or failed (with Try again).
-#[cfg(windows)]
 pub mod apply;
 pub mod changelog;
 mod install;
@@ -126,7 +125,7 @@ pub enum UpdateState {
     },
 }
 
-/// Starts the prepared update after exit: `(path, relaunch, sha256)`, the sum it was verified with.
+/// Starts the card that installs the download after exit: `(path, relaunch, sha256)`, the sum it was verified with.
 /// A seam so tests never spawn installers.
 pub type LaunchFn = Arc<dyn Fn(&Path, bool, &str) -> anyhow::Result<()> + Send + Sync>;
 
@@ -140,7 +139,7 @@ pub struct Updates {
     http: Option<reqwest::Client>,
     api: String,
     folder: PathBuf,
-    /// The verified (and prepared) package while `Ready`.
+    /// The verified package while `Ready`.
     staged: Option<PathBuf>,
     /// SHA-256 of the staged package as the release lists it; checked again right before it runs.
     staged_sum: Option<String>,
@@ -381,7 +380,7 @@ impl Updates {
                 && let Ok(sum) = listed_sum(&http, &sums, &key, &name).await
             {
                 match intact(&path, Some(&sum)) {
-                    true => staged = prepared(path).await.ok().map(|p| (p, sum)),
+                    true => staged = Some((path, sum)),
                     false => {
                         log::warn!(
                             "updates: {name} changed since it was checked; downloading again"
@@ -471,7 +470,7 @@ impl Updates {
         let work = self.io.spawn(async move {
             let (path, sum) = fetch(&http, &asset, &sums, &key, &folder, &tx).await?;
             drop(tx);
-            Ok((prepared(path).await?, sum))
+            Ok((path, sum))
         });
         let stop = work.abort_handle();
         self.task = Some(cx.spawn(async move |this, cx| {
@@ -607,17 +606,6 @@ impl Updates {
         })
         .detach();
     }
-}
-
-/// Readies a verified package beside what it replaces (identity on Windows and for a managed copy).
-async fn prepared(path: PathBuf) -> Result<PathBuf, UpdateError> {
-    tokio::task::spawn_blocking(move || Install::current().prepare(&path))
-        .await
-        .map_err(|_| UpdateError::Install)?
-        .map_err(|error| {
-            log::warn!("updates: cannot prepare the update: {error:#}");
-            UpdateError::Install
-        })
 }
 
 /// Aborts a tokio task when dropped (a dropped `JoinHandle` lets it run on).
@@ -805,16 +793,12 @@ async fn listed_sum(
     })
 }
 
-/// Whether the package at `path` still has the checksum it was verified with. A package that
-/// is a folder (the `.app` copied off a macOS dmg) cannot be checked again and passes; a missing
-/// package fails.
+/// Whether the package at `path` still has the checksum it was verified with; a missing package
+/// fails.
 /// Blocking (~0.3 s for the 100 MB setup): Relaunch runs it on the io runtime; the quit path calls
 /// it directly, as the windows are already gone and the update must be decided before exit.
 fn intact(path: &Path, sum: Option<&str>) -> bool {
     let Some(sum) = sum else { return false };
-    if path.is_dir() {
-        return true;
-    }
     match std::fs::File::open(path).and_then(|mut f| hex_of(&mut f)) {
         Ok(got) => got == sum,
         Err(e) => {

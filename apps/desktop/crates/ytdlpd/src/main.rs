@@ -1,6 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-#[cfg(windows)]
 mod apply;
 mod assets;
 mod browser;
@@ -150,7 +149,10 @@ fn main() -> ExitCode {
         }
     );
     #[cfg(windows)]
-    if let Some(code) = setup::dispatch().or_else(apply::dispatch) {
+    if let Some(code) = setup::dispatch() {
+        return code;
+    }
+    if let Some(code) = apply::dispatch() {
         return code;
     }
     let mut args = Args::parse();

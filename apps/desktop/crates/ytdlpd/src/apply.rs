@@ -1,5 +1,5 @@
 //! The update card: a small window without a title bar that installs a downloaded update and opens
-//! the app again (`--apply-update`, started by `state::updates` from a copy of the exe).
+//! the app again (`--apply-update`, started by `state::updates`).
 use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -20,6 +20,8 @@ pub(crate) const ICON: &[u8] =
 const WIDTH: f32 = 380.;
 const WORKING: f32 = 98.;
 const FAILED: f32 = 126.;
+/// Failed, with room for the path of an old version that could not be moved back.
+const MOVED: f32 = 156.;
 
 /// Runs the card when the command line asks for it. `None` means start the app normally.
 pub fn dispatch() -> Option<ExitCode> {
@@ -67,7 +69,9 @@ pub(crate) fn show<V: Render>(
             titlebar: Some(TitlebarOptions {
                 title: Some("ytdlpd".into()),
                 appears_transparent: true,
-                ..Default::default()
+                // macOS: the card has no title bar, so its traffic lights go outside the window
+                // instead of over the icon
+                traffic_light_position: Some(gpui::point(px(-100.), px(0.))),
             }),
             is_resizable: false,
             is_minimizable: false,
@@ -143,8 +147,12 @@ impl Card {
                 }
                 Err(failure) => {
                     log::warn!("updates: install of {} failed: {failure:?}", this.plan.to);
+                    let height = match failure {
+                        Failure::Moved(_) => MOVED,
+                        _ => FAILED,
+                    };
                     this.failure = Some(failure);
-                    this.fit(FAILED, window, cx);
+                    this.fit(height, window, cx);
                     cx.notify();
                 }
             })
@@ -171,6 +179,12 @@ impl Card {
                     Failure::Start => t!("update-card-start"),
                     Failure::Changed => t!("update-card-changed"),
                     Failure::Exit(code) => t!("update-card-exit", code = code.to_string()),
+                    Failure::Copy => t!("update-card-copy", version = plan.from.clone()),
+                    Failure::Moved(at) => t!(
+                        "update-card-moved",
+                        version = plan.from.clone(),
+                        path = at.display().to_string()
+                    ),
                 },
             ),
             None => (
