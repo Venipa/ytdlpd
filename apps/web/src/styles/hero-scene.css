@@ -1,37 +1,11 @@
-/* The hero's scene: the app window at its own size (960x540, or 380x500 in a narrow box), scaled to the box in CSS
-   so the static page is right before any script runs. Lengths inside .sc-design are the app's own pixels. */
+/* The hero's scene: a desktop with the browser and the app at their own size (960x540, or 380x500 in a narrow box), scaled in
+   CSS so the static page is right before any script runs. Lengths inside .hd-layer are the desktop's own pixels.
+   The .sc rules are the parts both scenes of the home page draw with. */
 .sc {
   --line: color-mix(in srgb, var(--l-paper) 14%, transparent);
   --on: color-mix(in srgb, var(--l-paper) 11%, transparent);
   --track: color-mix(in srgb, var(--l-amber) 28%, transparent);
   container-type: inline-size;
-}
-.sc-stage {
-  position: relative;
-  aspect-ratio: 960 / 540;
-  overflow: hidden;
-  background: var(--l-ground);
-  user-select: none;
-}
-/* The window frame, above the bars that reach its edge */
-.sc-stage::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border: 1px solid var(--l-edge);
-}
-.sc-design {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 960px;
-  height: 540px;
-  /* 100cqw / 960px as a plain number */
-  transform: scale(tan(atan2(100cqw, 960px)));
-  transform-origin: 0 0;
-  font-size: 12px;
-  line-height: 1.25;
-  white-space: nowrap;
 }
 .sc-icon {
   width: 14px;
@@ -58,7 +32,7 @@
     opacity 0.2s;
 }
 
-/* Window */
+/* App window */
 .sc-title {
   position: relative;
   display: flex;
@@ -73,7 +47,9 @@
 .sc-window {
   position: absolute;
   right: 0;
+  align-self: center;
   display: flex;
+  color: var(--l-pencil);
   font: 13px var(--font-sans);
 }
 .sc-window span {
@@ -103,8 +79,7 @@
   border-radius: 2px;
 }
 .sc-nav[data-on],
-.sc-chips [data-on],
-.sc-btn[data-on] {
+.sc-chips [data-on] {
   background: var(--on);
   color: var(--l-paper);
 }
@@ -130,10 +105,7 @@
   padding-top: 12px;
 }
 
-/* Link field, clipboard offer, preset card */
 .sc-intake,
-.sc-offer,
-.sc-card,
 .sc-chips {
   margin-inline: 16px;
 }
@@ -154,11 +126,6 @@
   border-radius: 2px;
   color: var(--l-pencil);
 }
-.sc-field[data-on] {
-  border-color: var(--l-ink);
-  color: var(--l-paper);
-  font-family: var(--font-mono);
-}
 .sc-btn {
   display: inline-flex;
   align-items: center;
@@ -170,94 +137,9 @@
   border-radius: 2px;
   font-weight: 500;
 }
-.sc-btn[data-primary] {
-  background: var(--l-primary);
-  border-color: var(--l-primary);
-  color: var(--l-primary-fg);
-}
 .sc-intake .sc-btn {
   height: 36px;
 }
-.sc-offer,
-.sc-card {
-  display: flex;
-  margin-top: 8px;
-  border: 1px solid var(--line);
-  border-radius: 2px;
-  background: var(--l-drawer);
-}
-.sc-offer {
-  align-items: center;
-  gap: 8px;
-  height: 36px;
-  padding: 0 4px 0 10px;
-}
-.sc-offer > span:nth-child(2) {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.sc-offer .sc-btn {
-  height: 26px;
-  padding: 0 10px;
-}
-.sc-card {
-  gap: 14px;
-  padding: 12px;
-}
-.sc-reading {
-  flex: 1;
-  color: var(--l-amber);
-}
-.sc-sweep {
-  position: relative;
-  display: block;
-  height: 3px;
-  margin-top: 8px;
-  overflow: hidden;
-  background: var(--track);
-}
-.sc-thumb {
-  position: relative;
-  flex: none;
-  width: 160px;
-  height: 90px;
-  overflow: hidden;
-  border-radius: 2px;
-  background: linear-gradient(160deg, color-mix(in srgb, var(--l-ink) 45%, var(--l-drawer)), var(--l-edge));
-}
-.sc-thumb::after {
-  content: '';
-  position: absolute;
-  inset: 50% 20% -30%;
-  background: color-mix(in srgb, var(--l-paper) 22%, transparent);
-  transform: rotate(12deg);
-}
-.sc-info {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-}
-.sc-name {
-  font-size: 14px;
-  font-weight: 500;
-}
-.sc-channel {
-  color: var(--l-pencil);
-}
-.sc-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: auto;
-}
-.sc-go {
-  margin-left: auto;
-}
-
 /* Filter chips and the list */
 .sc-chips {
   display: flex;
@@ -333,7 +215,6 @@
   background: var(--track);
 }
 .sc-rule i,
-.sc-sweep i,
 .sc-steps i {
   position: absolute;
   inset: 0;
@@ -341,10 +222,6 @@
   transform-origin: 0 0;
   transition: transform 0.25s linear;
 }
-.sc-sweep i {
-  width: 30%;
-}
-
 /* Status bar and notices */
 .sc-status {
   position: absolute;
@@ -376,24 +253,16 @@
   background: var(--l-drawer);
   box-shadow: 0 6px 18px rgb(0 0 0 / 0.3);
 }
-.sc-toast small {
-  display: block;
-  color: var(--l-pencil);
-  font-size: 11px;
-}
-.sc-file {
-  font-family: var(--font-mono);
-}
-
 /* Browser */
 .sc-tabs {
+  position: relative;
   display: flex;
   align-items: flex-end;
   height: 34px;
   padding: 0 10px;
   background: var(--l-drawer);
 }
-.sc-tabs span {
+.sc-tabs > span:first-child {
   display: flex;
   align-items: center;
   height: 28px;
@@ -414,10 +283,6 @@
   border-radius: 2px;
   color: var(--l-pencil);
   font-family: var(--font-mono);
-}
-.sc-address mark {
-  background: color-mix(in srgb, var(--l-ink) 30%, transparent);
-  color: var(--l-paper);
 }
 .sc-video {
   position: absolute;
@@ -444,6 +309,238 @@
   left: 10%;
   font-size: 15px;
   font-weight: 500;
+}
+
+/* Desktop: as wide as the window, its picture up to 1600x900 */
+.hd-stage {
+  position: relative;
+  height: calc(min(100cqw, 1600px) * 0.5625);
+  overflow: hidden;
+  background: var(--l-edge);
+  user-select: none;
+}
+.hd-layer {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 1600px;
+  height: 900px;
+  margin-left: calc(min(100cqw, 1600px) / -2);
+  /* The picture's width / 1600px as a plain number */
+  transform: scale(tan(atan2(min(100cqw, 1600px), 1600px)));
+  transform-origin: 0 0;
+  font-size: 12px;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+/* The windows stand at 72% and are 985px wide once the picture goes in: 1.425 times. The words of the hero keep the left side. */
+.hd-camera {
+  transform-origin: 0 0;
+  transition: transform 0.7s cubic-bezier(0.3, 0.7, 0.2, 1);
+}
+.hd-camera[data-look='browser'] {
+  transform: translate(-539.5px, 40.3px) scale(1.425);
+}
+.hd-camera[data-look='app'] {
+  transform: translate(-425.5px, -475.5px) scale(1.425);
+}
+.hd-window {
+  position: absolute;
+  z-index: 1;
+  width: 960px;
+  height: 540px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  background: var(--l-ground);
+  box-shadow: 0 14px 40px rgb(0 0 0 / 0.35);
+  transform: scale(0.72);
+  transform-origin: 0 0;
+}
+.hd-window[data-window='browser'] {
+  top: 84px;
+  left: 780px;
+}
+.hd-window[data-window='app'] {
+  z-index: 2;
+  top: 446px;
+  left: 700px;
+}
+.hd-window[data-window='folder'] {
+  top: 620px;
+  left: 722px;
+  width: 640px;
+  height: auto;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 0.16s,
+    visibility 0.16s;
+}
+.hd-window[data-front] {
+  z-index: 3;
+  opacity: 1;
+  visibility: visible;
+}
+.hd-folder-title,
+.hd-file {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 14px;
+  color: var(--l-pencil);
+}
+.hd-folder-title {
+  position: relative;
+  height: 36px;
+  background: var(--l-drawer);
+}
+.hd-file {
+  height: 40px;
+  border-top: 1px solid var(--l-edge);
+}
+.hd-file span:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hd-file[data-new] {
+  background: color-mix(in srgb, var(--l-ink) 16%, transparent);
+  color: var(--l-paper);
+}
+
+/* The extension's bar: on the player's top edge, its list below */
+.hd-ext {
+  position: absolute;
+  top: 80px;
+  right: 10%;
+  display: flex;
+  height: 24px;
+  border: 1px solid var(--line);
+  border-bottom: 0;
+  border-radius: 2px 2px 0 0;
+  background: var(--l-drawer);
+  font-weight: 500;
+}
+.hd-ext[data-added] {
+  color: var(--l-ink);
+}
+.hd-ext-main,
+.hd-ext-more {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+}
+.hd-ext-more {
+  padding: 0 6px;
+  border-left: 1px solid var(--line);
+}
+.hd-ext-menu {
+  position: absolute;
+  top: 23px;
+  right: -1px;
+  width: 200px;
+  padding: 4px 0;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  background: var(--l-drawer);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.3);
+  font-weight: 400;
+}
+.hd-ext-menu small {
+  display: block;
+  padding: 4px 10px;
+  color: var(--l-pencil);
+  font-size: 10px;
+}
+.hd-ext-menu div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 26px;
+  padding: 0 10px;
+}
+.hd-ext-menu div[data-on] {
+  background: color-mix(in srgb, var(--l-ink) 16%, transparent);
+}
+.hd-ext-menu span {
+  display: flex;
+  width: 14px;
+  color: var(--l-ink);
+}
+
+/* Bar at the bottom, lined up with the page */
+.hd-taskbar {
+  position: absolute;
+  inset: auto 0 0;
+  border-top: 1px solid var(--line);
+  background: var(--l-drawer);
+  color: var(--l-pencil);
+  font-size: 13px;
+}
+.hd-taskbar .wrap {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 44px;
+}
+.hd-taskbar span {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 34px;
+  border-radius: 2px;
+}
+.hd-taskbar span[data-on] {
+  background: var(--on);
+  color: var(--l-paper);
+}
+.hd-taskbar span[data-on]::after {
+  content: '';
+  position: absolute;
+  inset: auto 11px 0;
+  height: 2px;
+  background: var(--l-ink);
+}
+.hd-taskbar .sc-icon {
+  width: 19px;
+  height: 19px;
+}
+.hd-taskbar time {
+  margin-inline-start: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Wallpaper of both scenes; drawn past its box, for very wide screens */
+.hills {
+  position: absolute;
+  overflow: visible;
+  width: 100%;
+  height: 100%;
+}
+.hd-camera .hills {
+  top: -300px;
+  left: -800px;
+  width: 3200px;
+  height: 1500px;
+}
+.hills circle {
+  fill: color-mix(in srgb, var(--l-paper) 22%, var(--l-edge));
+}
+.hills path {
+  fill: color-mix(in srgb, var(--l-ink) 16%, var(--l-edge));
+}
+.hills path:nth-of-type(2) {
+  fill: color-mix(in srgb, var(--l-ink) 14%, var(--l-drawer));
+}
+.hills path:nth-of-type(3) {
+  fill: color-mix(in srgb, var(--l-ink) 6%, var(--l-drawer));
+}
+.hills path:nth-of-type(n + 4) {
+  fill: var(--l-ground);
 }
 
 /* Steps: Ledger lines whose rule is the progress */
@@ -505,15 +602,45 @@
 
 /* The app's narrow window: an icon rail and one status column */
 @container (width < 560px) {
-  .sc-stage {
-    aspect-ratio: 380 / 500;
+  .hd-stage {
+    height: calc(100cqw * 1.39);
   }
-  .sc-design {
+  .hd-layer {
+    left: 0;
+    width: 428px;
+    margin: 0;
+    transform: scale(tan(atan2(100cqw, 428px)));
+  }
+  .hd-camera .hills {
+    top: -440px;
+    left: -1660px;
+  }
+  .hd-window {
     width: 380px;
     height: 500px;
-    transform: scale(tan(atan2(100cqw, 380px)));
+    transform: scale(0.8);
   }
-  .sc-side {
+  .hd-window[data-window='browser'] {
+    top: 20px;
+    left: 86px;
+  }
+  .hd-window[data-window='app'] {
+    top: 110px;
+    left: 38px;
+  }
+  .hd-window[data-window='folder'] {
+    top: 330px;
+    left: 48px;
+    width: 360px;
+  }
+  .hd-camera[data-look='browser'] {
+    transform: translate(-83.5px, -5px) scale(1.25);
+  }
+  .hd-camera[data-look='app'] {
+    transform: translate(-23.5px, -117.5px) scale(1.25);
+  }
+
+    .sc-side {
     width: 44px;
     padding: 6px;
   }
@@ -536,8 +663,6 @@
     padding-top: 10px;
   }
   .sc-intake,
-  .sc-offer,
-  .sc-card,
   .sc-chips {
     margin-inline: 10px;
   }
@@ -548,10 +673,6 @@
   }
   .sc-rule {
     inset-inline: 10px;
-  }
-  .sc-thumb {
-    width: 80px;
-    height: 45px;
   }
   .sc-status {
     gap: 10px;
@@ -565,6 +686,19 @@
     top: 418px;
     bottom: auto;
     left: 10px;
+  }
+}
+/* Below 1160px the words stand above the desktop. The picture is its right part, and a window in use fills the page's width. */
+@media (max-width: 1160px) {
+  @container (width >= 560px) {
+    .hd-stage {
+      height: calc(100cqw * 0.7);
+    }
+    .hd-layer {
+      left: 0;
+      margin: 0;
+      transform: scale(tan(atan2(100cqw, 1072px))) translate(-528.5px, -60px);
+    }
   }
 }
 @media (prefers-reduced-motion: reduce) {

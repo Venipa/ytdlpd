@@ -1,12 +1,13 @@
-import { Fragment, type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useLayoutEffect, useRef } from 'react';
+import { Hills, placeIn, PlayButton, Steps, timeline, useLoop } from './scene';
 
-// The app drawn in HTML after its real window. Titles, sites, sizes and speeds are made up, and it runs faster than real life.
-const LINK = 'https://videos.example/watch?v=a1b2c3';
+// A desktop with the browser and the app, drawn in HTML after the real ones. Titles, sites, sizes and speeds are made up, and it
+// runs faster than real life.
 const TITLE = 'Harbour walk, part 1';
 const SIZE_MB = 184;
 const SPEED_MB = 6.2;
 
-const steps = ['Copy a link', 'Add it', 'Pick a preset', 'It downloads', 'A named file'];
+const steps = ['Point at a video', 'Pick a preset', 'ytdlpd takes it', 'It downloads', 'A named file'];
 
 const icons = {
   download: 'M12 15V3M7 10l5 5 5-5M5 21h14',
@@ -15,8 +16,10 @@ const icons = {
   chevron: 'm6 9 6 6 6-6',
   check: 'M20 6 9 17l-5-5',
   link: 'M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1',
-  info: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20M12 16v-4M12 8h.01',
   pause: 'M9 5v14M15 5v14',
+  globe: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20M2 12h20M12 2c3 3 4 6.5 4 10s-1 7-4 10c-3-3-4-6.5-4-10s1-7 4-10',
+  folder: 'M3 6h6l2 3h10v10H3z',
+  file: 'M6 2h8l5 5v15H6zM14 2v5h5',
 };
 
 function Icon({ name }: { name: keyof typeof icons }) {
@@ -27,11 +30,22 @@ function Icon({ name }: { name: keyof typeof icons }) {
   );
 }
 
-type Download = { no: string; title: string; site: string; format: string; size: number; percent?: number };
+function WindowButtons() {
+  return (
+    <span className="sc-window">
+      <span>–</span>
+      <span>□</span>
+      <span>×</span>
+    </span>
+  );
+}
 
+type Download = { no: string; title: string; site: string; format: string; size: number; file: string; percent?: number };
+
+const added: Download = { no: '0128', title: TITLE, site: 'videos.example', format: '1080p mp4', size: SIZE_MB, file: `${TITLE} [a1b2c3].mp4` };
 const history: Download[] = [
-  { no: '0127', title: 'Night radio, episode 4', site: 'audio.example', format: 'mp3', size: 48.2 },
-  { no: '0126', title: 'Allotment in March', site: 'videos.example', format: '720p mp4', size: 212 },
+  { no: '0127', title: 'Night radio, episode 4', site: 'audio.example', format: 'mp3', size: 48.2, file: 'Night radio, episode 4 [n4r4d1].mp3' },
+  { no: '0126', title: 'Allotment in March', site: 'videos.example', format: '720p mp4', size: 212, file: 'Allotment in March [m4rch7].mp4' },
 ];
 
 /** One line of the list; without `percent` it is done. */
@@ -86,31 +100,15 @@ function Head({ label, count, columns }: { label: string; count: number; columns
   );
 }
 
-type AppProps = {
-  /** The clipboard offer under the link field. */
-  offer?: boolean;
-  /** The pasted link is in the field; `reading` is how far the page is read, then the preset card shows. */
-  link?: { reading?: number };
-  /** The new download: its percent, or done. */
-  job?: number | 'done';
-  toast?: string;
-  file?: boolean;
-};
-
-function App({ offer, link, job, toast, file }: AppProps) {
+function App({ job, toast }: Pick<View, 'job' | 'toast'>) {
   const running = typeof job === 'number';
-  const added: Download = { no: '0128', title: TITLE, site: 'videos.example', format: 'best mp4', size: SIZE_MB };
   const done = job === 'done' ? [added, ...history] : history;
 
   return (
     <>
       <div className="sc-title">
         <Icon name="download" /> ytdlpd
-        <span className="sc-window">
-          <span>–</span>
-          <span>□</span>
-          <span>×</span>
-        </span>
+        <WindowButtons />
       </div>
       <div className="sc-body">
         <div className="sc-side">
@@ -138,57 +136,15 @@ function App({ offer, link, job, toast, file }: AppProps) {
         </div>
         <div className="sc-main">
           <div className="sc-intake">
-            <div className="sc-field" data-on={link ? true : undefined}>
+            <div className="sc-field">
               <Icon name="link" />
-              {link ? LINK : 'Paste links, one per line'}
+              Paste links, one per line
             </div>
-            <div className="sc-btn" data-primary={link ? true : undefined}>
+            <div className="sc-btn">
               <Icon name="download" />
               <span className="sc-wide">Download</span>
             </div>
           </div>
-          {offer && (
-            <div className="sc-offer">
-              <Icon name="info" />
-              <span>Link on your clipboard: videos.example/watch?v=a1b2c3</span>
-              <span className="sc-btn" data-primary data-target="add">
-                Add
-              </span>
-              <span className="sc-btn">Not now</span>
-            </div>
-          )}
-          {link?.reading !== undefined && (
-            <div className="sc-card">
-              <div className="sc-reading">
-                Reading the page
-                <span className="sc-sweep">
-                  <i style={{ transform: `translateX(${link.reading * 233}%)` }} />
-                </span>
-              </div>
-            </div>
-          )}
-          {link && link.reading === undefined && (
-            <div className="sc-card">
-              <div className="sc-thumb" />
-              <div className="sc-info">
-                <div className="sc-name">{TITLE}</div>
-                <div className="sc-channel">Example channel, 12:04</div>
-                <div className="sc-actions">
-                  <span className="sc-btn" data-on>
-                    Video
-                  </span>
-                  <span className="sc-btn">Audio</span>
-                  <span className="sc-btn">
-                    Best <Icon name="chevron" />
-                  </span>
-                  <span className="sc-btn sc-wide">Choose formats</span>
-                  <span className="sc-btn sc-go" data-primary data-target="download">
-                    Download
-                  </span>
-                </div>
-              </div>
-            </div>
-          )}
           <div className="sc-chips">
             <span data-on>All {done.length + (running ? 1 : 0)}</span>
             <span>Active {running ? 1 : 0}</span>
@@ -209,18 +165,12 @@ function App({ offer, link, job, toast, file }: AppProps) {
             ))}
           </div>
           {toast && <div className="sc-toast">{toast}</div>}
-          {file && (
-            <div className="sc-toast">
-              <small>In your downloads folder</small>
-              <span className="sc-file">{TITLE} [a1b2c3].mp4</span>
-            </div>
-          )}
           <div className="sc-status">
             <span>{running ? 1 : 0} running, 0 paused</span>
             <span className="sc-wide">
               <Icon name="pause" /> Pause all
             </span>
-            {job === 'done' && !file && <span>Finished: {TITLE}</span>}
+            {job === 'done' && <span className="sc-wide">Finished: {TITLE}</span>}
             <span>120 GB free on C:</span>
           </div>
         </div>
@@ -229,148 +179,182 @@ function App({ offer, link, job, toast, file }: AppProps) {
   );
 }
 
-function Browser({ selected, copied }: { selected?: boolean; copied?: boolean }) {
+const presets = ['Video Best', 'Video 2160p', 'Video 1440p', 'Video 1080p', 'Video 720p', 'Video 480p', 'Audio Best', 'Audio mp3', 'Audio m4a', 'Audio opus'];
+const PICKED = 'Video 1080p';
+
+/** The browser extension's bar over the video, with its list. */
+function Bar({ bar, picking }: Pick<View, 'bar' | 'picking'>) {
+  return (
+    <div className="hd-ext" data-added={bar === 'added' || undefined}>
+      <span className="hd-ext-main">
+        <Icon name={bar === 'added' ? 'check' : 'download'} /> {bar === 'added' ? 'Added' : presets[0]}
+      </span>
+      {bar !== 'added' && (
+        <span className="hd-ext-more" data-target="more">
+          <Icon name="chevron" />
+        </span>
+      )}
+      {bar === 'menu' && (
+        <div className="hd-ext-menu">
+          <small>Download with preset</small>
+          {presets.map((preset, index) => (
+            <div key={preset} data-target={preset === PICKED ? 'preset' : undefined} data-on={(picking ? preset === PICKED : index === 0) || undefined}>
+              <span>{index === 0 && <Icon name="check" />}</span>
+              {preset}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Browser({ bar, picking }: Pick<View, 'bar' | 'picking'>) {
   return (
     <>
       <div className="sc-tabs">
         <span>{TITLE} - videos.example</span>
+        <WindowButtons />
       </div>
-      <div className="sc-address" data-target="address">
-        {selected ? <mark>{LINK}</mark> : LINK}
-      </div>
-      <div className="sc-video">
+      <div className="sc-address">videos.example/watch?v=a1b2c3</div>
+      <div className="sc-video" data-target="video">
         <span className="sc-seek" />
       </div>
-      <div className="sc-caption">{TITLE}</div>
-      {copied && <div className="sc-toast">Link copied</div>}
+      {bar && <Bar bar={bar} picking={picking} />}
+      <div className="sc-caption" data-target="caption">
+        {TITLE}
+      </div>
     </>
   );
 }
 
-type Phase = { step: number; ms: number; target?: string; view: (done: number) => ReactNode };
-
-// `target` is what the pointer moves to; `view` gets how much of the phase is done, 0 to 1.
-const phases: Phase[] = [
-  { step: 0, ms: 1000, view: () => <Browser /> },
-  { step: 0, ms: 1250, target: 'address', view: (done) => <Browser selected={done > 0.3} copied={done > 0.6} /> },
-  { step: 1, ms: 2000, target: 'add', view: () => <App offer /> },
-  { step: 1, ms: 1000, view: (done) => <App link={{ reading: done }} /> },
-  { step: 2, ms: 2000, target: 'download', view: () => <App link={{}} /> },
-  {
-    step: 3,
-    ms: 3750,
-    view: (done) => <App job={Math.min(99, Math.floor(done * 100))} toast={done < 0.3 ? 'Added to your downloads' : undefined} />,
-  },
-  { step: 4, ms: 1000, view: () => <App job="done" /> },
-  { step: 4, ms: 2500, view: () => <App job="done" file /> },
-];
-
-/** Four frames a second, like the app's own progress; CSS glides the bars from one to the next. */
-const TICK = 250;
-export const LENGTH = phases.reduce((sum, phase) => sum + phase.ms, 0);
-
-const startOf = (index: number) => phases.slice(0, index).reduce((sum, phase) => sum + phase.ms, 0);
-const timeline = phases.map((phase, index) => ({ phase, start: startOf(index) }));
-const spans = steps.map((_, step) => {
-  const own = timeline.filter(({ phase }) => phase.step === step);
-  const last = own[own.length - 1]!;
-  return { start: own[0]!.start, end: last.start + last.phase.ms };
-});
-
-/** The picture at `time` ms. Shares are those of the next tick, so a bar is full when its part ends. */
-export function frameAt(time: number) {
-  const { phase, start } = timeline.findLast((entry) => entry.start <= time)!;
-  const span = spans[phase.step]!;
-  return {
-    phase,
-    step: phase.step,
-    done: Math.min(1, (time + TICK - span.start) / (span.end - span.start)),
-    view: phase.view(Math.min(1, (time + TICK - start) / phase.ms)),
-  };
-}
-
-const reducedMotion = '(prefers-reduced-motion: reduce)';
-function useReducedMotion() {
-  return useSyncExternalStore(
-    (changed) => {
-      const query = matchMedia(reducedMotion);
-      query.addEventListener('change', changed);
-      return () => query.removeEventListener('change', changed);
-    },
-    () => matchMedia(reducedMotion).matches,
-    () => false,
+function Folder() {
+  return (
+    <>
+      <div className="hd-folder-title">
+        <Icon name="folder" /> Downloads
+        <WindowButtons />
+      </div>
+      {[added, ...history].map(({ file, size }, index) => (
+        <div className="hd-file" key={file} data-new={index === 0 || undefined}>
+          <Icon name="file" />
+          <span>{file}</span>
+          <span>{size.toFixed(1)} MB</span>
+        </div>
+      ))}
+    </>
   );
 }
 
-/** A copied link becomes a row, then a file: loops while in view. With reduced motion it rests on the finished frame. */
-export function HeroScene() {
-  const reduced = useReducedMotion();
-  const [playing, setPlaying] = useState(true);
-  // null until it plays or a step is chosen
-  const [time, setTime] = useState<number | null>(null);
-  const design = useRef<HTMLDivElement>(null);
-  const pointer = useRef<SVGSVGElement>(null);
-  const { phase, step, done, view } = frameAt(time ?? (reduced ? LENGTH - 1 : 0));
-  const part = phases.indexOf(phase);
+type View = {
+  /** The window in use. */
+  front: 'browser' | 'app' | 'folder';
+  /** The window the picture goes into; none shows the whole desktop. */
+  look?: 'browser' | 'app';
+  bar?: 'ready' | 'menu' | 'added';
+  /** The pointer has reached the preset. */
+  picking?: boolean;
+  /** The new download: its percent, or done. */
+  job?: number | 'done';
+  toast?: string;
+};
 
-  useEffect(() => {
-    if (!playing || reduced) return;
-    let inView = false;
-    const observer = new IntersectionObserver((entries) => (inView = entries[entries.length - 1]!.isIntersecting), { threshold: 0.3 });
-    observer.observe(design.current!.parentElement!);
-    const timer = setInterval(() => {
-      if (inView && !document.hidden) setTime((now) => ((now ?? 0) + TICK) % LENGTH);
-    }, TICK);
-    return () => {
-      observer.disconnect();
-      clearInterval(timer);
-    };
-  }, [playing, reduced]);
+const inBrowser: View = { front: 'browser', look: 'browser' };
+const inApp: View = { front: 'app', look: 'app' };
+type Phase = { step: number; ms: number; target?: string; view: (done: number) => View };
 
-  useLayoutEffect(() => {
-    const target = phase.target && !reduced ? design.current!.querySelector(`[data-target="${phase.target}"]`) : null;
-    pointer.current!.style.opacity = target ? '1' : '0';
-    if (!target) return;
-    const from = design.current!.getBoundingClientRect();
-    const to = target.getBoundingClientRect();
-    const scale = from.width / design.current!.offsetWidth;
-    pointer.current!.style.transform = `translate(${(to.left - from.left + to.width * 0.6) / scale}px, ${(to.top - from.top + to.height * 0.6) / scale}px)`;
-  }, [phase, reduced]);
+// `target` is what the pointer moves to; it is only drawn in the browser.
+const phases: Phase[] = [
+  { step: 0, ms: 1250, target: 'caption', view: () => ({ front: 'browser' }) },
+  { step: 0, ms: 1500, target: 'video', view: (done) => ({ ...inBrowser, bar: done > 0.4 ? 'ready' : undefined }) },
+  { step: 1, ms: 750, target: 'more', view: () => ({ ...inBrowser, bar: 'ready' }) },
+  { step: 1, ms: 1500, target: 'preset', view: (done) => ({ ...inBrowser, bar: 'menu', picking: done > 0.4 }) },
+  { step: 2, ms: 750, view: () => ({ ...inBrowser, bar: 'added' }) },
+  { step: 2, ms: 1500, view: (done) => ({ ...inApp, job: Math.floor(done * 8), toast: 'Added to your downloads' }) },
+  { step: 3, ms: 1750, view: (done) => ({ ...inApp, job: 8 + Math.floor(done * 42) }) },
+  { step: 3, ms: 1750, view: (done) => ({ front: 'app', job: 50 + Math.floor(done * 49) }) },
+  { step: 4, ms: 1000, view: () => ({ front: 'app', job: 'done' }) },
+  { step: 4, ms: 3000, view: () => ({ front: 'folder', look: 'app', job: 'done' }) },
+];
+
+export const { LENGTH, frameAt, spanOf } = timeline(phases);
+
+/** The desktop. Everything stands where the styles put it, so the static page is right before any script runs. */
+export function Desk({ front, look, bar, picking, job, toast }: View) {
+  const frame = (name: View['front']) => ({ className: 'hd-window', 'data-window': name, 'data-front': front === name || undefined });
 
   return (
-    <div className="sc">
-      <p className="sr-only">
-        Animation: a video link is copied in a browser. ytdlpd offers it under the link field, you press Add, it reads the page, you
-        press Download, the line fills, and the file {TITLE} [a1b2c3].mp4 is in your downloads folder.
-      </p>
-      <div className="sc-stage" aria-hidden>
-        <div className="sc-design" ref={design}>
-          {/* A part gets its own DOM: the browser counts moved elements as layout shift, new ones not. */}
-          <Fragment key={part}>{view}</Fragment>
-          <svg className="sc-pointer" ref={pointer} viewBox="0 0 24 24">
+    <div className="hd-layer">
+      <div className="hd-camera" data-look={look}>
+        <Hills viewBox="-800 -300 3200 1500" />
+        <div {...frame('browser')}>
+          <Browser bar={bar} picking={picking} />
+          <svg className="sc-pointer" viewBox="0 0 24 24">
             <path d="M4 2v17l4.5-4.2 3 6.7 2.6-1.2-3-6.6H18z" />
           </svg>
         </div>
+        <div {...frame('app')}>
+          {/* A list that grows gets its own DOM: the browser counts moved elements as layout shift, new ones not. */}
+          <App key={typeof job} job={job} toast={toast} />
+        </div>
+        <div {...frame('folder')}>
+          <Folder />
+        </div>
       </div>
-      <ol className="sc-steps">
-        {steps.map((label, index) => (
-          <li key={label}>
-            <button
-              type="button"
-              aria-current={index === step ? 'step' : undefined}
-              onClick={() => setTime(playing && !reduced ? spans[index]!.start : spans[index]!.end - 1)}
-            >
-              <span className="cn">{String(index + 1).padStart(4, '0')}</span> {label}
-            </button>
-            {index === step && <i style={{ transform: `scaleX(${reduced ? 1 : done})` }} />}
-          </li>
-        ))}
-      </ol>
-      {!reduced && (
-        <button type="button" className="sc-toggle" onClick={() => setPlaying(!playing)}>
-          {playing ? 'Pause' : 'Play'}
-        </button>
-      )}
+    </div>
+  );
+}
+
+const taskbar = [
+  ['browser', 'globe'],
+  ['app', 'download'],
+  ['folder', 'folder'],
+] as const;
+
+/** A video becomes a named file, over the extension's bar and the app: loops while in view. With reduced motion it rests on the file. */
+export function HeroScene() {
+  const stage = useRef<HTMLDivElement>(null);
+  const { reduced, playing, setPlaying, time, setTime } = useLoop(LENGTH, stage);
+  const { phase, step, done, view } = frameAt(time ?? (reduced ? LENGTH - 1 : 0));
+
+  useLayoutEffect(() => {
+    const browser = stage.current!.querySelector<HTMLElement>('[data-window="browser"]')!;
+    const pointer = browser.querySelector<SVGSVGElement>('.sc-pointer')!;
+    const target = phase.target && !reduced ? browser.querySelector<HTMLElement>(`[data-target="${phase.target}"]`) : null;
+    pointer.style.opacity = target ? '1' : '0';
+    if (!target) return;
+    const { x, y, width, height } = placeIn(browser, target);
+    pointer.style.transform = `translate(${x + width * 0.6}px, ${y + height * 0.55}px)`;
+  }, [phase, reduced]);
+
+  return (
+    <div className="sc hd">
+      <p className="sr-only">
+        Animation: on a desktop, the pointer goes over a video in the browser. The ytdlpd button appears above it, its list opens and
+        Video 1080p is picked. ytdlpd takes the video, the line fills, and the file {added.file} is in the Downloads folder.
+      </p>
+      <div className="hd-stage" ref={stage} aria-hidden>
+        <Desk {...view} />
+        <div className="hd-taskbar">
+          <div className="wrap">
+            {taskbar.map(([name, icon]) => (
+              <span key={name} data-on={view.front === name || undefined}>
+                <Icon name={icon} />
+              </span>
+            ))}
+            <time>21:04</time>
+          </div>
+        </div>
+      </div>
+      <div className="wrap">
+        <Steps
+          labels={steps}
+          current={step}
+          done={reduced ? 1 : done}
+          onPick={(index) => setTime(playing ? spanOf(index).start : spanOf(index).end - 1)}
+        />
+        {!reduced && <PlayButton playing={playing} onClick={() => setPlaying(!playing)} />}
+      </div>
     </div>
   );
 }

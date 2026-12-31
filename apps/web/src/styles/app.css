@@ -2,6 +2,7 @@
 @import 'fumadocs-ui/css/neutral.css';
 @import 'fumadocs-ui/css/preset.css';
 @import './hero-scene.css';
+@import './shelf-scene.css';
 
 /* IBM Plex, self-hosted from the desktop app's own font files (OFL). The fallbacks are Arial sized to match. */
 @font-face {
@@ -155,6 +156,7 @@ html > body[data-scroll-locked] {
 /* Landing page */
 .lp {
   --gutter: clamp(20px, 4vw, 40px);
+  --nav: 64px;
   color: var(--l-paper);
   background: var(--l-ground);
 }
@@ -197,19 +199,37 @@ html > body[data-scroll-locked] {
   outline: 2px solid var(--l-ink);
   outline-offset: 2px;
 }
+/* The first screen is a desktop that starts under the nav; its picture leaves the left side free for the words. */
 .lp .hero {
-  padding-top: 40px;
-  padding-bottom: 56px;
-}
-.lp .hero-head {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 420px);
-  gap: 56px;
-  align-items: end;
-  margin-bottom: 32px;
+  margin-top: calc(-1 * var(--nav));
+  /* Pencil is too faint on the wallpaper */
+  --l-quiet: color-mix(in srgb, var(--l-paper) 78%, transparent);
 }
-.lp .hero-head h1 {
-  margin: 0;
+.lp .hero > * {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+.lp .hero-words {
+  z-index: 1;
+  width: 100%;
+  padding-top: calc(var(--nav) + 40px);
+  /* Beside the words the pointer reaches the desktop, not this box */
+  pointer-events: none;
+}
+.lp .hero-words > * {
+  max-width: 340px;
+  pointer-events: auto;
+  text-wrap: pretty;
+}
+.lp .hero h1 {
+  font-size: clamp(36px, 4.4vw, 44px);
+}
+.lp .hero :is(.lede, .meta, .quiet) {
+  color: var(--l-quiet);
+}
+.lp .hero .lede {
+  font-size: 16px;
 }
 .lp h1 {
   font-size: clamp(36px, 4.4vw, 52px);
@@ -267,8 +287,47 @@ html > body[data-scroll-locked] {
   padding-top: 72px;
   padding-bottom: 24px;
 }
+/* Drop shelf: words beside the picture; below 1160px the picture stands between them, at the shelf's real size at most */
+.lp .shelf {
+  display: grid;
+  grid-template-columns: minmax(0, 400px) minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
+  column-gap: 56px;
+  padding-bottom: 56px;
+}
+.lp .shelf-scene {
+  grid-area: 1 / 2 / 3 / 3;
+}
+.lp .shelf dl {
+  margin: 0;
+  border-bottom: 1px solid var(--l-edge);
+  font-size: 15px;
+  line-height: 1.4;
+}
+.lp .shelf dl div {
+  padding: 11px 0;
+  border-top: 1px solid var(--l-edge);
+}
+.lp .shelf dt {
+  color: var(--l-pencil);
+  font-size: 13px;
+}
+.lp .shelf dd {
+  margin: 1px 0 0;
+}
+@media (max-width: 1160px) {
+  .lp .shelf {
+    grid-template-columns: minmax(0, 744px);
+    grid-template-rows: none;
+  }
+  .lp .shelf-scene {
+    grid-area: auto;
+    margin-bottom: 28px;
+  }
+}
 .lp h2 {
   font-size: 30px;
+  line-height: 1.2;
   font-weight: 600;
   letter-spacing: -0.01em;
   margin: 0 0 8px;
@@ -379,15 +438,20 @@ html > body[data-scroll-locked] {
   margin-right: auto;
 }
 
+@media (max-width: 1160px) {
+  .lp .hero > * {
+    grid-area: auto;
+  }
+  .lp .hero-words {
+    max-width: none;
+    padding-block: calc(var(--nav) + 24px) 32px;
+    background: var(--l-edge);
+  }
+  .lp .hero-words > * {
+    max-width: 560px;
+  }
+}
 @media (max-width: 960px) {
-  .lp .hero {
-    padding-top: 24px;
-  }
-  .lp .hero-head {
-    grid-template-columns: 1fr;
-    gap: 16px;
-    margin-bottom: 24px;
-  }
   .lp .strip ol {
     grid-template-columns: 1fr;
   }
@@ -437,7 +501,7 @@ html > body[data-scroll-locked] {
 
 /* Landing nav: a floating Ledger bar, transparent over the hero, filled once the page scrolls. */
 .lp {
-  padding-top: 64px;
+  padding-top: var(--nav);
 }
 .lp section[id] {
   scroll-margin-top: 88px;
@@ -499,6 +563,10 @@ html > body[data-scroll-locked] {
   font-size: 14px;
   padding: 6px 0;
 }
+/* On the wallpaper pencil is too faint */
+.sn:not([data-scrolled]) :is(.sn-link, .sn-quiet) {
+  color: color-mix(in srgb, var(--l-paper) 78%, transparent);
+}
 .sn-link:hover {
   color: var(--l-paper);
 }
@@ -551,7 +619,7 @@ html > body[data-scroll-locked] {
 /* Phones: the bar shrinks to the mark, and the links move to a bottom tab bar. */
 @media (max-width: 640px) {
   .lp {
-    padding-top: 56px;
+    --nav: 56px;
     padding-bottom: calc(64px + env(safe-area-inset-bottom));
   }
   .sn,

@@ -1,6 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router';
 import Link from 'fumadocs-core/link';
 import { DownloadButton } from '@/components/download';
+import { DropShelf } from '@/components/drop-shelf';
 import { Hero } from '@/components/hero';
 import { SiteNav } from '@/components/site-nav';
 import { homeSeo } from '@/lib/seo';
@@ -54,6 +55,8 @@ function Home() {
       <SiteNav />
       <main className="lp flex-1">
         <Hero />
+
+        <DropShelf />
 
         <section className="strip" aria-label="Highlights">
           <ol className="wrap">

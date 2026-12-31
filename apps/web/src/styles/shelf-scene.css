@@ -1,0 +1,359 @@
+/* The corner of a screen with the drop shelf at its real size (744x500, or 380x540 in a narrow box), scaled to the box
+   like the hero's scene. Lengths inside .ds-design are the app's own pixels. */
+.ds-stage {
+  position: relative;
+  aspect-ratio: 744 / 500;
+  overflow: hidden;
+  user-select: none;
+}
+.ds-stage::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 1px solid var(--l-edge);
+  pointer-events: none;
+}
+.ds-design {
+  --hot: color-mix(in srgb, var(--l-ink) 16%, transparent);
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 744px;
+  height: 500px;
+  /* 100cqw / 744px as a plain number */
+  transform: scale(tan(atan2(100cqw, 744px)));
+  transform-origin: 0 0;
+  background: var(--l-edge);
+  font-size: 12px;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+.ds-mono {
+  font-family: var(--font-mono);
+}
+
+/* Browser: its left edge is outside the picture */
+.ds-browser {
+  position: absolute;
+  top: 72px;
+  left: -1px;
+  width: 331px;
+  height: 460px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  background: var(--l-ground);
+  box-shadow: 0 10px 28px rgb(0 0 0 / 0.25);
+}
+.ds-page {
+  display: grid;
+  gap: 22px;
+  padding: 12px 20px 0;
+}
+.ds-page small,
+.ds-page b {
+  display: block;
+  color: var(--l-pencil);
+}
+.ds-page b {
+  margin-top: 12px;
+  font-size: 14px;
+  font-weight: 500;
+}
+.ds-page small {
+  font-size: 11px;
+}
+.ds-video {
+  position: relative;
+  height: 146px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: linear-gradient(170deg, color-mix(in srgb, var(--l-ink) 34%, var(--l-drawer)), var(--l-drawer) 70%);
+}
+.ds-video::before {
+  content: '';
+  position: absolute;
+  inset: 50% 0 0;
+  background: color-mix(in srgb, var(--l-paper) 12%, transparent);
+  clip-path: polygon(0 70%, 25% 20%, 45% 60%, 70% 5%, 100% 55%, 100% 100%, 0 100%);
+}
+.ds-link {
+  display: inline-block;
+  margin-top: 6px;
+  padding: 6px 0;
+  color: var(--l-ink);
+  font-size: 14px;
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: grab;
+  touch-action: none;
+}
+.ds-link:active {
+  cursor: grabbing;
+}
+
+/* The place, only marked here: the app shows nothing until a link is dragged */
+.ds-corner {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: grid;
+  place-items: center;
+  width: 230px;
+  height: 140px;
+  border: 1px dashed var(--l-ink);
+  color: var(--l-ink);
+  transition: opacity 0.16s;
+}
+.ds-design[data-out] .ds-corner {
+  opacity: 0;
+}
+
+/* Shelf */
+.ds-shelf {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 360px;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  background: var(--l-drawer);
+  box-shadow: 0 10px 28px rgb(0 0 0 / 0.35);
+  visibility: hidden;
+  transform: translateX(104%);
+  transition:
+    transform 0.16s cubic-bezier(0.2, 0.8, 0.2, 1),
+    visibility 0.16s;
+}
+.ds-design[data-out] .ds-shelf {
+  visibility: visible;
+  transform: none;
+}
+.ds-head,
+.ds-row {
+  border: 1px solid transparent;
+}
+.ds-head[data-on],
+.ds-row[data-on] {
+  border-color: var(--l-ink);
+  background: var(--hot);
+}
+.ds-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 78px;
+  padding: 11px;
+}
+.ds-thumb {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 96px;
+  height: 54px;
+  border-radius: 2px;
+  background: var(--l-edge);
+  color: var(--l-pencil);
+}
+.ds-thumb .sc-icon {
+  width: 22px;
+  height: 22px;
+}
+.ds-thumb .ds-video {
+  width: 100%;
+  height: 100%;
+}
+.ds-lines > * {
+  display: block;
+}
+.ds-lines b {
+  font-size: 14px;
+  font-weight: 500;
+}
+.ds-lines span {
+  margin-top: 3px;
+  color: var(--l-pencil);
+  font-size: 11px;
+}
+.ds-lines .ds-running {
+  color: var(--l-amber);
+  font-weight: 500;
+}
+.ds-rule {
+  position: absolute;
+  inset: auto 11px 0;
+  height: 3px;
+  overflow: hidden;
+  background: var(--track);
+}
+.ds-rule i {
+  position: absolute;
+  inset: 0;
+  background: var(--l-amber);
+  transform-origin: 0 0;
+  transition: transform 0.25s linear;
+}
+.ds-rule .ds-sweep {
+  width: 30%;
+  animation: ds-sweep 1.1s linear infinite;
+}
+@keyframes ds-sweep {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(334%);
+  }
+}
+.ds-fold {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 0.16s ease-out;
+}
+.ds-fold[data-open] {
+  grid-template-rows: 1fr;
+}
+.ds-fold > div {
+  min-height: 0;
+  overflow: hidden;
+}
+.ds-part {
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+}
+.ds-part em {
+  display: block;
+  height: 20px;
+  padding: 3px 12px 0;
+  color: var(--l-pencil);
+  font-size: 11px;
+  font-style: normal;
+}
+.ds-row {
+  display: grid;
+  grid-template-columns: 64px 1fr auto;
+  gap: 8px;
+  align-items: center;
+  height: 32px;
+  padding: 0 11px;
+}
+.ds-row:only-child {
+  grid-template-columns: 1fr;
+}
+.ds-row small {
+  color: var(--l-pencil);
+  font-size: 11px;
+}
+.ds-row small span {
+  margin-inline-start: 8px;
+}
+.ds-size {
+  color: var(--l-pencil);
+  font-variant-numeric: tabular-nums;
+}
+.ds-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 41px;
+  padding: 0 12px;
+  border-top: 1px solid var(--line);
+  color: var(--l-pencil);
+  font-size: 11px;
+}
+.ds-foot button {
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  color: var(--l-paper);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+/* Pointer, with the link it holds */
+.ds-pointer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+  transition: transform 0.5s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.ds-pointer[data-own] {
+  transition: none;
+}
+.ds-pointer .sc-pointer {
+  opacity: 1;
+}
+.ds-pointer span {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  display: none;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 2px;
+  background: var(--l-paper);
+  color: var(--l-ground);
+  font: 11px var(--font-mono);
+  transition: transform 0.5s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.ds-pointer[data-held] span {
+  display: flex;
+}
+/* Glides to the other side while the pointer moves; at once it would be cut off at the picture's edge */
+.ds-pointer[data-side='left'] span {
+  transform: translateX(calc(-100% - 22px));
+}
+
+.ds .sc-steps {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.ds-under {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-top: 12px;
+  color: var(--l-pencil);
+  font-size: 13px;
+}
+.ds-under .sc-toggle {
+  margin-block: 0;
+}
+
+@container (width < 560px) {
+  .ds-stage {
+    aspect-ratio: 380 / 540;
+  }
+  .ds-design {
+    width: 380px;
+    height: 540px;
+    transform: scale(tan(atan2(100cqw, 380px)));
+  }
+  /* The link stays in sight under the open shelf */
+  .ds-browser {
+    top: 350px;
+    left: 12px;
+    width: 356px;
+    height: 260px;
+  }
+  .ds-page {
+    padding-top: 0;
+  }
+  .ds-page .ds-video {
+    display: none;
+  }
+  .ds .sc-steps {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ds-rule .ds-sweep {
+    animation: none;
+  }
+}

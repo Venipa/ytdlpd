@@ -31,8 +31,8 @@ function BuildFromSource() {
 
 export function Hero() {
   return (
-    <section className="wrap hero">
-      <div className="hero-head">
+    <section className="hero">
+      <div className="wrap hero-words">
         <h1>
           Every download,
           <br /> kept in order.

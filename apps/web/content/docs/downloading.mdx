@@ -33,6 +33,20 @@ Paste several links (one per line) and the field opens an editor over the list:
 - One preset at the bottom applies to all links; **Download N** adds them.
 - Shift+Enter adds a line, Up and Down move between lines, Esc folds the editor. Folded, the field shows the first link and a `+N` chip for the rest.
 
+## Drop shelf
+
+On Windows you can drag a link to a corner of the screen, without opening ytdlpd. The drop shelf is off until you switch it on in [Settings, Drop shelf](/docs/settings#drop-shelf); ytdlpd has to be running, also in the tray.
+
+1. Drag a link, or a marked text with links in it, to the place you chose. It is the top right corner until you change it. The shelf comes out.
+2. Hold it there for a moment: the shelf reads the page and lists the formats, then their sizes.
+3. Let go on a format to download in it, or anywhere else on the shelf for your default preset. **Decide later** puts the link into the list without starting it.
+
+Pull the link out again and nothing happens. After a drop the shelf shows the download with **Undo** and goes away after 3 seconds. Several links are taken together, in one format.
+
+The shelf can also offer links you copy, with a switch of its own. Then you click instead of letting go.
+
+On macOS and Linux, and without the shelf, drop links onto the window of ytdlpd.
+
 ## Playlists and channels
 
 A playlist or channel link expands into its entries, read lazily as you scroll. Tick the ones you want (**Select all**, **Select none**); entries already in your downloads are marked. The preset applies to every selected entry and **Download 47** (with your count) adds them.
