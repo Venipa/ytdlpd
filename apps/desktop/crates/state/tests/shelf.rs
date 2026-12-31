@@ -524,7 +524,10 @@ fn a_video_in_a_list_is_read_alone_and_the_whole_list_has_a_row(cx: &mut TestApp
     let video_url = "https://www.youtube.com/watch?v=abc";
     let list_url = "https://www.youtube.com/playlist?list=PL1";
     rig.held(cx, &[url]);
-    assert_eq!(rig.probed(), [video_url, list_url]);
+    // both are read at once, so either can come first
+    let mut probed = rig.probed();
+    probed.sort();
+    assert_eq!(probed, [list_url, video_url]);
     let count = |cx: &mut TestAppContext| {
         rig.rows(cx)
             .iter()

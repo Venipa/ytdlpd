@@ -22,6 +22,7 @@ update-try-again = Try again
 update-err-offline = Couldn't check for updates
 update-err-offline-detail = You appear to be offline.
 update-err-check-detail = GitHub didn't answer with a list of releases.
+update-err-limited-detail = Too many requests to GitHub from your network. ytdlpd checks again after { $time }.
 update-err-download = Update download failed
 update-err-download-detail = The connection was interrupted at { $at }.
 update-err-checksum = Checksum mismatch

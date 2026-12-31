@@ -8,7 +8,8 @@ use gpui::{AppContext as _, Entity, TestAppContext};
 use state::updates::testkit::{Fixture, sha256_hex};
 use state::updates::{asset_name, current_version};
 use state::{
-    AppSettings, Downloads, FakeBackend, Io, Logs, Store, UpdateError, UpdateState, Updates,
+    AppSettings, Downloads, FakeBackend, FakeTools, InitArgs, Io, Logs, Store, UpdateError,
+    UpdateState, Updates,
 };
 use storage::Db;
 
@@ -399,6 +400,56 @@ fn broken_download_and_offline(cx: &mut TestAppContext) {
     // Try again checks again
     r.updates.update(cx, |u, cx| u.retry(cx));
     assert_eq!(state(cx, &r), UpdateState::Checking);
+}
+
+#[gpui::test]
+fn a_used_up_request_limit_names_its_end_and_is_asked_again_then(cx: &mut TestAppContext) {
+    let fixture = Fixture::start().unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let reset = now + 600;
+    fixture.limit(reset);
+    let r = rig(cx, &fixture.base, UpdateMode::Manual, UpdateChannel::Stable);
+    r.updates.update(cx, |u, cx| u.check(cx));
+    settle(cx, "limited", |cx| {
+        state(cx, &r)
+            == UpdateState::Failed {
+                error: UpdateError::Limited {
+                    until: reset * 1000,
+                },
+                release: None,
+            }
+    });
+
+    let version = newer();
+    let name = package(&version);
+    fixture.release(&format!("v{version}"), false, &[(&name, b"pkg")], None);
+    cx.executor().advance_clock(Duration::from_secs(500));
+    cx.run_until_parked();
+    assert!(matches!(state(cx, &r), UpdateState::Failed { .. }));
+    cx.executor().advance_clock(Duration::from_secs(101));
+    settle(cx, "asked again", |cx| {
+        matches!(state(cx, &r), UpdateState::Available(_))
+    });
+}
+
+/// GitHub answers 60 requests an hour per network: tests that ask it lock the developer's own app
+/// out of its update check.
+#[gpui::test]
+fn an_app_with_fake_tools_does_not_look_for_updates(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let dir = tempfile::tempdir().unwrap();
+    let args = InitArgs {
+        data_dir: Some(dir.path().to_path_buf()),
+        tools: Some(Arc::new(FakeTools::new(None, false))),
+        ..Default::default()
+    };
+    let app = cx.update(|cx| state::init(args, cx).unwrap());
+    cx.run_until_parked();
+    let now = app.updates.read_with(cx, |u, _| u.state().clone());
+    assert_eq!(now, UpdateState::Idle);
 }
 
 #[gpui::test]

@@ -28,7 +28,7 @@ pub use release::{
 };
 
 /// The GitHub `owner/repo` releases come from.
-pub const REPO: &str = "Venipa/ytdlp-gui";
+pub const REPO: &str = "Venipa/ytdlpd";
 /// Overrides the API base (default `https://api.github.com`) for the fixture server; a dev build
 /// with it set also walks the real install path.
 pub const API_ENV: &str = "YTDLPD_UPDATES_API";
@@ -92,6 +92,8 @@ pub enum UpdateError {
     Offline,
     /// GitHub answered, but not with a release list.
     Check,
+    /// This network used up its requests to GitHub; it takes new ones from `until` (unix ms) on.
+    Limited { until: i64 },
     /// The download broke off after `at` bytes.
     Download { at: u64 },
     /// The download did not match its checksum; nothing was installed.
@@ -409,6 +411,15 @@ impl Updates {
     ) {
         self.task = None;
         let now = now_ms();
+        if let Err(UpdateError::Limited { until }) = found {
+            // at least a minute: the two clocks may differ
+            let wait =
+                Duration::from_millis(until.saturating_sub(now).max(60_000) as u64).min(POLL);
+            self.task = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(wait).await;
+                this.update(cx, |this, cx| this.check(cx)).ok();
+            }));
+        }
         self.last_checked = Some(now);
         self.store
             .write(move |db| async move { db.state_set(LAST_CHECKED, &now.to_string()).await });
@@ -652,6 +663,23 @@ fn offline_or(error: &reqwest::Error, otherwise: UpdateError) -> UpdateError {
     }
 }
 
+/// When GitHub takes requests again (unix ms), if it refused this one because the network used up
+/// its share: 60 an hour for everyone behind one address.
+fn limited(response: &reqwest::Response) -> Option<i64> {
+    let number = |name: &str| -> Option<i64> {
+        let value = response.headers().get(name)?;
+        value.to_str().ok()?.parse().ok()
+    };
+    if !matches!(response.status().as_u16(), 403 | 429) {
+        return None;
+    }
+    let reset =
+        || number("x-ratelimit-reset").filter(|_| number("x-ratelimit-remaining") == Some(0));
+    number("retry-after")
+        .map(|s| s.saturating_mul(1000).saturating_add(now_ms()))
+        .or_else(|| reset().map(|s| s.saturating_mul(1000)))
+}
+
 /// The newest release `channel` takes, with this platform's package and the checksums file.
 async fn find(
     http: &reqwest::Client,
@@ -663,11 +691,14 @@ async fn find(
         .header("Accept", "application/vnd.github+json")
         .send()
         .await
-        .and_then(|r| r.error_for_status())
+        .and_then(|r| match limited(&r) {
+            Some(until) => Ok(Err(UpdateError::Limited { until })),
+            None => r.error_for_status().map(Ok),
+        })
         .map_err(|e| {
             log::warn!("updates: cannot ask for releases: {e}");
             offline_or(&e, UpdateError::Check)
-        })?;
+        })??;
     let list: Vec<Published> = response.json().await.map_err(|e| {
         log::warn!("updates: cannot read the release list: {e}");
         UpdateError::Check

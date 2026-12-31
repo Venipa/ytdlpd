@@ -21,8 +21,10 @@ pub fn test_key() -> String {
     base64::engine::general_purpose::STANDARD.encode(signer().public_key().as_ref())
 }
 
-/// Served bodies by path, each with the length the response claims.
-type Files = Arc<Mutex<HashMap<String, (Vec<u8>, usize)>>>;
+/// Served replies by path: status line and headers, the body, and the length it claims.
+type Files = Arc<Mutex<HashMap<String, (String, Vec<u8>, usize)>>>;
+
+const OK: &str = "200 OK";
 
 /// A running fixture server; it lives until the process ends.
 pub struct Fixture {
@@ -70,11 +72,10 @@ impl Fixture {
                     let body = served.lock().unwrap().get(&path).cloned();
                     let mut out = &stream;
                     let _ = match body {
-                        Some((body, claimed)) => out
+                        Some((head, body, claimed)) => out
                             .write_all(
                                 format!(
-                                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                                    claimed
+                                    "HTTP/1.1 {head}\r\nContent-Length: {claimed}\r\nConnection: close\r\n\r\n"
                                 )
                                 .as_bytes(),
                             )
@@ -96,7 +97,7 @@ impl Fixture {
         self.files
             .lock()
             .unwrap()
-            .insert(path.to_string(), (body, claimed));
+            .insert(path.to_string(), (OK.into(), body, claimed));
     }
 
     /// Serves `body` at `path` but claims `claimed` bytes, so the connection breaks off early.
@@ -104,7 +105,19 @@ impl Fixture {
         self.files
             .lock()
             .unwrap()
-            .insert(path.to_string(), (body.into(), claimed));
+            .insert(path.to_string(), (OK.into(), body.into(), claimed));
+    }
+
+    /// Answers the releases list as GitHub does once a network used up its requests; it takes
+    /// new ones from `reset` (unix seconds) on.
+    pub fn limit(&self, reset: i64) {
+        let head = format!(
+            "403 rate limit exceeded\r\nX-RateLimit-Remaining: 0\r\nX-RateLimit-Reset: {reset}"
+        );
+        self.files.lock().unwrap().insert(
+            format!("/repos/{}/releases", super::REPO),
+            (head, Vec::new(), 0),
+        );
     }
 
     /// Publishes one release `tag` with `assets` (name, bytes) and a `SHA256SUMS.txt` over them;

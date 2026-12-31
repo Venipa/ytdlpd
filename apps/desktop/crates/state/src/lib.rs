@@ -429,6 +429,8 @@ pub fn init(args: InitArgs, cx: &mut App) -> Result<AppState> {
     let clock: Arc<dyn Clock> = args.clock.unwrap_or_else(|| Arc::new(SystemClock));
     let version = env!("CARGO_PKG_VERSION");
     let js_auto_override = args.js_auto;
+    // GitHub answers a network 60 times an hour; tests, which bring their own tools, would use that up
+    let poll = args.demo.is_none() && args.tools.is_none();
 
     let (paths, store, backend, tools_api, scene) = match args.demo {
         Some(scene) => {
@@ -543,7 +545,6 @@ pub fn init(args: InitArgs, cx: &mut App) -> Result<AppState> {
             io.clone(),
         );
         let folder = paths.cache.join("updates");
-        let poll = scene.is_none();
         cx.new(|cx| {
             Updates::new(
                 settings,

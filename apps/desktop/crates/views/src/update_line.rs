@@ -52,6 +52,12 @@ pub(crate) fn scene(name: &str) -> Option<UpdateState> {
             error: UpdateError::Offline,
             release: None,
         },
+        "update-limited" => UpdateState::Failed {
+            error: UpdateError::Limited {
+                until: 1_798_684_620_000,
+            },
+            release: None,
+        },
         _ => return None,
     })
 }
@@ -102,6 +108,13 @@ pub(crate) fn words(
             UpdateError::Check => (
                 t!("update-err-offline"),
                 Some(t!("update-err-check-detail")),
+            ),
+            UpdateError::Limited { until } => (
+                t!("update-err-offline"),
+                Some(t!(
+                    "update-err-limited-detail",
+                    time = format::when(*until).0
+                )),
             ),
             UpdateError::Download { at } => (
                 t!("update-err-download"),
