@@ -55,7 +55,7 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       # the update card swaps files its own way here: run its tests on this system too
-      - run: cargo test -p state --locked --lib updates::
+      - run: "cargo test -p state --locked --lib updates::"
       - run: cargo test -p state --locked --test updates
 
   test-windows:
@@ -169,5 +169,5 @@ jobs:
       - run: bun scripts/setup.ts
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       # the update card swaps files its own way here: run its tests on this system too
-      - run: cargo test -p state --locked --lib updates::
+      - run: "cargo test -p state --locked --lib updates::"
       - run: cargo test -p state --locked --test updates
