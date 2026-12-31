@@ -58,7 +58,8 @@ struct Rig {
 }
 
 fn settle(cx: &mut TestAppContext, what: &str, mut cond: impl FnMut(&mut TestAppContext) -> bool) {
-    for _ in 0..600 {
+    // 30 s: a slow disk needs seconds for a fresh database
+    for _ in 0..6000 {
         cx.run_until_parked();
         if cond(cx) {
             return;

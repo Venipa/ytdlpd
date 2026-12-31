@@ -40,7 +40,8 @@ fn rig(cx: &mut TestAppContext) -> Rig {
         };
         state::init(args, cx).unwrap()
     });
-    for _ in 0..600 {
+    // 30 s: a slow disk needs seconds for a fresh database
+    for _ in 0..6000 {
         cx.run_until_parked();
         if cx.update(|cx| app.downloads.read(cx).loaded()) {
             break;
