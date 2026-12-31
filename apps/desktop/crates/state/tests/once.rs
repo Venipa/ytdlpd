@@ -13,7 +13,7 @@ use domain::{
     Settings,
 };
 use gpui::{AppContext as _, Entity, TestAppContext};
-use state::{AppSettings, CookieFiles, Downloads, FakeBackend, Io, Logs, Probes, Store};
+use state::{AppSettings, CookieFiles, Downloads, FakeBackend, Io, Logs, Probes, Reader, Store};
 use storage::Db;
 
 const URL: &str = "https://a.com/v";
@@ -366,13 +366,13 @@ fn the_lookup_of_a_link_gets_them_and_holds_the_file_until_it_ends(cx: &mut Test
         cx.new(|_| Probes::new(Arc::new(backend)).with_cookies(CookieFiles::new(dir.path())));
     probes.update(cx, |p, cx| {
         p.set_once(URL, Some(text("for-the-card")));
-        p.request(URL, Default::default(), cx);
+        p.request(URL, Default::default(), Reader::Card, cx);
     });
     settle(cx, "lookup", |_| !lookup.0.lock().unwrap().is_empty());
     let (file, given, done) = lookup.0.lock().unwrap().pop().unwrap();
     assert!(given.contains("for-the-card"));
     // the card closes while the lookup is still running
-    probes.update(cx, |p, cx| p.remove(URL, cx));
+    probes.update(cx, |p, cx| p.remove(URL, Reader::Card, cx));
     cx.run_until_parked();
     assert!(probes.read_with(cx, |p, _| p.once(URL).is_none()));
     assert!(file.exists(), "the lookup still runs");

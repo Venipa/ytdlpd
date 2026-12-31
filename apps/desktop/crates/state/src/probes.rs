@@ -24,10 +24,21 @@ pub enum ProbeState {
     Failed(EngineError),
 }
 
+/// Who shows a link's preview. It is forgotten when nobody does any more.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reader {
+    /// The card of the main window.
+    Card,
+    /// The drop shelf.
+    Shelf,
+}
+
 /// Probe cache and queue.
 pub struct Probes {
     backend: Arc<dyn Backend>,
     states: HashMap<String, ProbeState>,
+    /// Who asked for each link and has not let go of it.
+    readers: HashMap<String, Vec<Reader>>,
     /// Cookies the browser sent for a link of the card: in memory only, dropped with the link.
     once: HashMap<String, Arc<str>>,
     waiting: VecDeque<(String, ProbeOpts)>,
@@ -46,6 +57,7 @@ impl Probes {
         Self {
             backend,
             states: HashMap::new(),
+            readers: HashMap::new(),
             once: HashMap::new(),
             waiting: VecDeque::new(),
             running: HashMap::new(),
@@ -96,8 +108,13 @@ impl Probes {
         self.abandoned
     }
 
-    /// Starts (or re-starts after a failure) a probe; a ready or loading URL is left alone.
-    pub fn request(&mut self, url: &str, opts: ProbeOpts, cx: &mut Context<Self>) {
+    /// Starts (or re-starts after a failure) a probe; a ready or loading URL is left alone. It
+    /// stays until every `reader` of it called [`Self::remove`].
+    pub fn request(&mut self, url: &str, opts: ProbeOpts, reader: Reader, cx: &mut Context<Self>) {
+        let readers = self.readers.entry(url.to_string()).or_default();
+        if !readers.contains(&reader) {
+            readers.push(reader);
+        }
         if matches!(
             self.states.get(url),
             Some(ProbeState::Loading | ProbeState::Ready(_))
@@ -110,10 +127,21 @@ impl Probes {
         cx.notify();
     }
 
-    /// Forgets a URL; a running probe is abandoned.
-    pub fn remove(&mut self, url: &str, cx: &mut Context<Self>) {
+    /// `reader` lets go of a URL. The last one forgets it; a running probe is abandoned.
+    pub fn remove(&mut self, url: &str, reader: Reader, cx: &mut Context<Self>) {
+        // the browser sent them for the card
+        if reader == Reader::Card {
+            self.once.remove(url);
+        }
+        let Some(readers) = self.readers.get_mut(url) else {
+            return;
+        };
+        readers.retain(|r| *r != reader);
+        if !readers.is_empty() {
+            return;
+        }
+        self.readers.remove(url);
         self.states.remove(url);
-        self.once.remove(url);
         self.waiting.retain(|(u, _)| u != url);
         if self.running.remove(url).is_some() {
             self.pump(cx);

@@ -13,7 +13,7 @@ use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 use gpui::{Bounds, Pixels, Point, TestAppContext, point, px, size};
 use state::shelf::{Choice, Clip, Dropped, Info, Known, Phase, Row, Target, target_at};
-use state::{AppState, FakeBackend, FakeTools, InitArgs};
+use state::{AppState, FakeBackend, FakeTools, InitArgs, Reader};
 
 const LINK: &str = "https://a.example/watch?v=1";
 const P720: Preset = Preset::Video(VideoQuality::P720);
@@ -200,6 +200,20 @@ impl Rig {
         rows
     }
 
+    /// The link is put into the main window.
+    fn card_reads(&self, cx: &mut TestAppContext, url: &str) {
+        let opts = cx.update(|cx| self.app.probe_opts(cx));
+        self.app
+            .probes
+            .update(cx, |p, cx| p.request(url, opts, Reader::Card, cx));
+    }
+
+    fn card_leaves(&self, cx: &mut TestAppContext, url: &str) {
+        self.app
+            .probes
+            .update(cx, |p, cx| p.remove(url, Reader::Card, cx));
+    }
+
     fn set_after(&self, cx: &mut TestAppContext, after: ShelfAfter) {
         self.app
             .settings
@@ -318,8 +332,7 @@ fn leaving_drops_the_read_and_forgets_the_link(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_lookup_the_card_started_is_left_to_the_card(cx: &mut TestAppContext) {
     let rig = rig(cx);
-    let opts = cx.update(|cx| rig.app.probe_opts(cx));
-    rig.app.probes.update(cx, |p, cx| p.request(LINK, opts, cx));
+    rig.card_reads(cx, LINK);
     rig.held(cx, &[LINK]);
     rig.app.shelf.update(cx, |s, cx| s.cancel(cx));
     assert!(rig.app.probes.read_with(cx, |p, _| p.get(LINK).is_some()));
@@ -690,12 +703,72 @@ fn a_list_outlives_the_card_dropping_its_lookup(cx: &mut TestAppContext) {
     rig.offer(cx, &[url]);
     rig.drop_default(cx);
     cx.run_until_parked();
-    rig.app.probes.update(cx, |p, cx| p.remove(url, cx));
-    cx.run_until_parked();
-    // the first lookup is gone with its task, the second answers
-    rig.backend.probes.lock().unwrap().remove(0);
+    rig.card_reads(cx, url);
+    rig.card_leaves(cx, url);
     rig.answer(cx, url, Ok(list(2)));
     rig.added(cx, 2);
+}
+
+/// A list grows: what was read for one drop is not kept for the next.
+#[gpui::test]
+fn a_playlist_dropped_again_is_read_again(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let url = "https://www.youtube.com/playlist?list=PL9";
+    rig.offer(cx, &[url]);
+    rig.drop_default(cx);
+    cx.run_until_parked();
+    rig.answer(cx, url, Ok(list(2)));
+    rig.added(cx, 2);
+    rig.held(cx, &[url]);
+    assert_eq!(rig.probed(), [url]);
+    rig.drop_default(cx);
+    rig.answer(cx, url, Ok(list(3)));
+    rig.added(cx, 5);
+    // taken back before it was read, it is not kept either
+    rig.offer(cx, &[url]);
+    rig.drop_default(cx);
+    cx.run_until_parked();
+    rig.app.shelf.update(cx, |s, cx| s.undo(cx));
+    assert!(rig.app.probes.read_with(cx, |p, _| p.get(url).is_none()));
+}
+
+/// A link is copied, the shelf reads it, and it is pasted into the window meanwhile.
+#[gpui::test]
+fn the_card_keeps_a_preview_the_shelf_started(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    rig.held(cx, &[LINK]);
+    rig.card_reads(cx, LINK);
+    rig.app.shelf.update(cx, |s, cx| s.cancel(cx));
+    assert!(rig.app.probes.read_with(cx, |p, _| p.get(LINK).is_some()));
+    rig.card_leaves(cx, LINK);
+    assert!(rig.app.probes.read_with(cx, |p, _| p.get(LINK).is_none()));
+}
+
+#[gpui::test]
+fn no_size_is_named_while_the_sounds_is_unknown(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let size = |cx: &mut TestAppContext, url: &str, sound: Option<FormatInfo>| {
+        rig.held(cx, &[url]);
+        let mut silent = video(1080);
+        silent.formats[0].acodec = Some("none".into());
+        silent.formats.extend(sound);
+        rig.answer(cx, url, Ok(silent));
+        let row = Choice::Preset(Preset::Video(VideoQuality::P1080));
+        rig.rows(cx).iter().find(|r| r.choice == row).unwrap().size
+    };
+    let sound = |filesize| {
+        Some(FormatInfo {
+            id: "a".into(),
+            vcodec: Some("none".into()),
+            acodec: Some("opus".into()),
+            filesize,
+            ..Default::default()
+        })
+    };
+    assert_eq!(size(cx, "https://a.example/1", sound(Some(50))), Some(1050));
+    assert_eq!(size(cx, "https://a.example/2", sound(None)), None);
+    // a film without any sound has all of its size
+    assert_eq!(size(cx, "https://a.example/3", None), Some(1000));
 }
 
 #[gpui::test]

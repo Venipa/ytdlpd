@@ -354,6 +354,21 @@ pub struct PlaylistEntry {
     pub thumbnail_url: Option<String>,
 }
 
+impl PlaylistEntry {
+    /// What the list says of this video, for the row it gets before it is read itself.
+    pub fn known(&self) -> ProbeResult {
+        ProbeResult {
+            url: self.url.clone(),
+            webpage_url: Some(self.url.clone()),
+            id: self.id.clone(),
+            title: self.title.clone(),
+            duration_s: self.duration_s,
+            thumbnail_url: self.thumbnail_url.clone(),
+            ..Default::default()
+        }
+    }
+}
+
 /// Typed result of `extract_info(download=False)`.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct ProbeResult {

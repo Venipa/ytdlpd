@@ -11,7 +11,7 @@ use futures::channel::oneshot;
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 use gpui::{AppContext as _, TestAppContext};
-use state::{AppSettings, FakeTools, Limits, ProbeState, Probes, Scheduler, Tools};
+use state::{AppSettings, FakeTools, Limits, ProbeState, Probes, Reader, Scheduler, Tools};
 
 fn settle(cx: &mut TestAppContext, what: &str, mut cond: impl FnMut(&mut TestAppContext) -> bool) {
     for _ in 0..400 {
@@ -78,7 +78,9 @@ fn probes_run_three_at_a_time_keyed_by_url(cx: &mut TestAppContext) {
     let probes = cx.new(|_| Probes::new(Arc::new(gated.clone())));
     let urls: Vec<String> = (0..5).map(|i| format!("https://a.com/{i}")).collect();
     for u in &urls {
-        probes.update(cx, |p, cx| p.request(u, ProbeOpts::default(), cx));
+        probes.update(cx, |p, cx| {
+            p.request(u, ProbeOpts::default(), Reader::Card, cx)
+        });
     }
     cx.run_until_parked();
     assert_eq!(
@@ -87,7 +89,9 @@ fn probes_run_three_at_a_time_keyed_by_url(cx: &mut TestAppContext) {
         "only three probes start"
     );
     // asking again for a loading URL does not start another
-    probes.update(cx, |p, cx| p.request(&urls[0], ProbeOpts::default(), cx));
+    probes.update(cx, |p, cx| {
+        p.request(&urls[0], ProbeOpts::default(), Reader::Card, cx)
+    });
     cx.run_until_parked();
     assert_eq!(gated.0.waiting.lock().unwrap().len(), 3);
     assert_eq!(
@@ -117,7 +121,7 @@ fn probe_timeout_is_abandoned(cx: &mut TestAppContext) {
     let probes =
         cx.new(|_| Probes::new(Arc::new(gated.clone())).with_timeout(Duration::from_secs(1)));
     probes.update(cx, |p, cx| {
-        p.request("https://a.com/slow", ProbeOpts::default(), cx)
+        p.request("https://a.com/slow", ProbeOpts::default(), Reader::Card, cx)
     });
     cx.run_until_parked();
     cx.executor().advance_clock(Duration::from_secs(2));

@@ -377,7 +377,8 @@ fn quality(preset: Preset) -> SharedString {
     }
 }
 
-fn at(b: Bounds<Pixels>) -> Div {
+/// A box of this size at this place of its parent.
+pub(crate) fn at(b: Bounds<Pixels>) -> Div {
     div()
         .absolute()
         .left(b.origin.x)

@@ -21,7 +21,7 @@ use ui::{ActiveTheme as _, Button, Chip, SwitchRow, Text};
 use super::SettingsView;
 use super::layout::{full_bleed, row, section, stacked};
 use crate::ink;
-use crate::shelf::Desk;
+use crate::shelf::{Desk, at};
 
 /// How tall the map stands, and the room it leaves around the screens.
 const HIGH: f32 = 168.;
@@ -70,15 +70,6 @@ impl ShelfPage {
     fn local(&self, at: Point<Pixels>) -> Point<Pixels> {
         at - self.room.get().origin
     }
-}
-
-fn at(b: Bounds<Pixels>) -> Div {
-    div()
-        .absolute()
-        .left(b.origin.x)
-        .top(b.origin.y)
-        .w(b.size.width)
-        .h(b.size.height)
 }
 
 fn percent(part: f32) -> i64 {

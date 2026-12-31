@@ -20,7 +20,7 @@ use gpui::{
     UniformListScrollHandle, Window, div, px, uniform_list,
 };
 use i18n::t;
-use state::{AppState, DownloadsEvent, IntakeEvent, ProbeState};
+use state::{AppState, DownloadsEvent, IntakeEvent, ProbeState, Reader};
 use ui::{
     ActiveTheme as _, Button, Checkbox, Chip, FORM_CONTEXT, Input, Kbd, Scrollbar, Scroller,
     Submit, Text, TextArea, TokenInput, Vacancy,
@@ -468,7 +468,9 @@ impl Downloads {
         // a link that stays keeps its probe (a failed one is read again)
         for url in std::mem::take(&mut self.urls) {
             if !split.urls.contains(&url) {
-                self.app.probes.update(cx, |p, cx| p.remove(&url, cx));
+                self.app
+                    .probes
+                    .update(cx, |p, cx| p.remove(&url, Reader::Card, cx));
             }
         }
         self.enter_waits = false;
@@ -488,7 +490,7 @@ impl Downloads {
         for url in self.urls.clone() {
             self.app
                 .probes
-                .update(cx, |p, cx| p.request(&url, opts.clone(), cx));
+                .update(cx, |p, cx| p.request(&url, opts.clone(), Reader::Card, cx));
         }
         cx.notify();
     }
@@ -496,7 +498,9 @@ impl Downloads {
     /// Forgets the probes of the card's links.
     fn release(&mut self, cx: &mut Context<Self>) {
         for url in std::mem::take(&mut self.urls) {
-            self.app.probes.update(cx, |p, cx| p.remove(&url, cx));
+            self.app
+                .probes
+                .update(cx, |p, cx| p.remove(&url, Reader::Card, cx));
         }
         self.enter_waits = false;
     }
@@ -624,17 +628,8 @@ impl Downloads {
                 // held under the link that was read, which `page` can differ from
                 let once = self.once(&p.url, cx);
                 for entry in entries.iter().filter(|e| !off.contains(&e.index)) {
-                    let stub = ProbeResult {
-                        url: entry.url.clone(),
-                        webpage_url: Some(entry.url.clone()),
-                        id: entry.id.clone(),
-                        title: entry.title.clone(),
-                        duration_s: entry.duration_s,
-                        thumbnail_url: entry.thumbnail_url.clone(),
-                        ..Default::default()
-                    };
-                    let once = once.clone();
-                    self.enqueue(&page, preset, "", Some(entry.index), Some(&stub), once, cx);
+                    let (index, known, once) = (Some(entry.index), entry.known(), once.clone());
+                    self.enqueue(&page, preset, "", index, Some(&known), once, cx);
                     count += 1;
                 }
                 count

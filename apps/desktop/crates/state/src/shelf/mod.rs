@@ -24,7 +24,7 @@ use domain::{
 };
 use gpui::{App, Bounds, Context, Entity, Pixels, Point, Subscription, Task};
 
-use crate::{AppState, Downloads, ProbeState, Probes};
+use crate::{AppState, Downloads, ProbeState, Probes, Reader};
 
 /// Held this long, the link is read and the choices appear; the pointer out this long, the shelf goes.
 pub const STEP: Duration = Duration::from_millis(250);
@@ -190,8 +190,6 @@ struct Held {
     /// The link is a list and nothing else.
     playlist: bool,
     have: Option<Have>,
-    /// Lookups this shelf started, to drop when it leaves.
-    reads: Vec<String>,
     /// `None` for links that are dragged.
     copied: Option<ByClick>,
     _step: Task<()>,
@@ -354,10 +352,10 @@ fn size_of(preset: Preset, probe: &ProbeResult) -> Option<u64> {
                 .filter(|f| f.height.is_some_and(|h| h <= most))
                 .max_by_key(|f| (f.height, f.filesize))?;
             let sound = match silent(&video.acodec) {
-                true => audio.max_by_key(|f| f.filesize).and_then(|f| f.filesize),
+                true => audio.max_by_key(|f| f.filesize),
                 false => None,
             };
-            Some(video.filesize? + sound.unwrap_or(0))
+            Some(video.filesize? + sound.map_or(Some(0), |f| f.filesize)?)
         }
         Preset::Audio(AudioFormat::M4a) => {
             audio
@@ -505,7 +503,6 @@ impl Shelf {
             list,
             playlist,
             have,
-            reads: Vec::new(),
             copied: None,
             _step: step,
         }
@@ -520,40 +517,38 @@ impl Shelf {
         self.rest = self.pointer;
         self.moved = false;
         if held.links.len() == 1 {
-            let urls: Vec<String> = std::iter::once(held.video.clone())
-                .chain(held.list.clone())
-                .collect();
-            for url in urls {
-                if self.lookup(&url, cx)
-                    && let Some(held) = self.held.as_mut()
-                {
-                    held.reads.push(url);
-                }
+            for url in [Some(held.video.clone()), held.list.clone()]
+                .iter()
+                .flatten()
+            {
+                self.lookup(url, cx);
             }
         }
         cx.notify();
     }
 
-    /// Starts reading `url` unless somebody already did; `true` when this call did.
-    fn lookup(&self, url: &str, cx: &mut Context<Self>) -> bool {
+    /// Reads `url` unless that already happened.
+    fn lookup(&self, url: &str, cx: &mut Context<Self>) {
         let opts = AppState::global(cx).probe_opts(cx);
-        self.probes.update(cx, |p, cx| {
-            if matches!(p.get(url), Some(ProbeState::Loading | ProbeState::Ready(_))) {
-                return false;
-            }
-            p.request(url, opts, cx);
-            true
-        })
+        self.probes
+            .update(cx, |p, cx| p.request(url, opts, Reader::Shelf, cx));
     }
 
-    /// Lets go of the held links and the lookups started for them.
+    /// Lets go of what was read of `url`, unless held links or a list on its way need it.
+    fn unread(&self, url: &str, cx: &mut Context<Self>) {
+        let held = self.held.as_ref();
+        let held = held.is_some_and(|h| h.video == url || h.list.as_deref() == Some(url));
+        if !held && !self.waiting.iter().any(|w| w.list == url) {
+            self.probes
+                .update(cx, |p, cx| p.remove(url, Reader::Shelf, cx));
+        }
+    }
+
+    /// Lets go of the held links and what was read of them.
     fn forget(&mut self, cx: &mut Context<Self>) {
-        let Some(held) = self.held.take() else {
-            return;
-        };
-        for url in held.reads {
-            if !self.waiting.iter().any(|w| w.list == url) {
-                self.probes.update(cx, |p, cx| p.remove(&url, cx));
+        if let Some(held) = self.held.take() {
+            for url in [Some(held.video), held.list].iter().flatten() {
+                self.unread(url, cx);
             }
         }
     }
@@ -845,7 +840,6 @@ impl Shelf {
                 later,
                 batch,
             });
-            // a lookup already running or done is left as it is
             self.lookup(&list, cx);
         } else if let [link] = links.as_slice() {
             // while the link is still on its way, it gets no second row
@@ -945,16 +939,6 @@ impl Shelf {
 
     /// Adds the videos of every list that has been read by now.
     fn lists(&mut self, cx: &mut Context<Self>) {
-        // the card may have dropped the lookup with its own link: ask again
-        let gone: Vec<String> = self
-            .waiting
-            .iter()
-            .filter(|w| self.state(&w.list, cx).is_none())
-            .map(|w| w.list.clone())
-            .collect();
-        for list in gone {
-            self.lookup(&list, cx);
-        }
         let mut ready = Vec::new();
         let probes = self.probes.read(cx);
         self.waiting.retain_mut(|w| {
@@ -974,6 +958,8 @@ impl Shelf {
             false
         });
         for (waiting, result) in ready {
+            // a list grows: the next drop reads it again
+            self.unread(&waiting.list, cx);
             let app = AppState::global(cx);
             let entries = result.as_ref().and_then(|p| p.entries.as_ref());
             let preset = match waiting.preset {
@@ -983,18 +969,9 @@ impl Shelf {
             match entries.filter(|e| !e.is_empty()) {
                 Some(entries) => {
                     for entry in entries {
-                        let stub = ProbeResult {
-                            url: entry.url.clone(),
-                            webpage_url: Some(entry.url.clone()),
-                            id: entry.id.clone(),
-                            title: entry.title.clone(),
-                            duration_s: entry.duration_s,
-                            thumbnail_url: entry.thumbnail_url.clone(),
-                            ..Default::default()
-                        };
-                        let index = Some(entry.index);
+                        let (index, known) = (Some(entry.index), entry.known());
                         let (later, batch) = (waiting.later, waiting.batch);
-                        self.add(&waiting.list, preset, index, Some(&stub), later, batch, cx);
+                        self.add(&waiting.list, preset, index, Some(&known), later, batch, cx);
                     }
                 }
                 // the link itself goes into the list, where its error can be seen
@@ -1095,7 +1072,13 @@ impl Shelf {
             return;
         };
         self.undone.insert(batch.n);
-        self.waiting.retain(|w| w.batch != batch.n);
+        let dropped: Vec<Waiting> = self
+            .waiting
+            .extract_if(.., |w| w.batch == batch.n)
+            .collect();
+        for waiting in dropped {
+            self.unread(&waiting.list, cx);
+        }
         for id in batch.ids {
             self.remove(id, cx);
         }

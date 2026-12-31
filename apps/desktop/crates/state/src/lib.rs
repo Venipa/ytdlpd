@@ -30,7 +30,7 @@ pub use fixes::{FixState, Fixes};
 pub use hooks::{BrowserCookiesFn, Hooks, PreviewFn, VersionFn, WarmFn};
 pub use intake::{Intake, IntakeEvent, sort_clipboard};
 pub use logs::{LogEntry, Logs};
-pub use probes::{ProbeState, Probes};
+pub use probes::{ProbeState, Probes, Reader};
 pub use realtools::RealTools;
 pub use scheduler::{Limits, Scheduler};
 pub use settings::AppSettings;
