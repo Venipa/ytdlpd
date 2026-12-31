@@ -484,9 +484,12 @@ impl WindowsPlatform {
                                     hwnd.frame_signal.take();
                                 }
                             }
-                            RedrawWindow(Some(hwnd.as_raw()), None, None, RDW_INVALIDATE)
-                                .ok()
-                                .log_err();
+                            let redrawn =
+                                RedrawWindow(Some(hwnd.as_raw()), None, None, RDW_INVALIDATE).ok();
+                            // ytdlpd: a window that just closed stays in the list for a moment
+                            if IsWindow(Some(hwnd.as_raw())).as_bool() {
+                                redrawn.log_err();
+                            }
                         }
                     }
                 }
