@@ -6,6 +6,7 @@ const B: &str = "https://b.example/v";
 
 fn shelf(trigger: CopiedTrigger) -> ShelfSettings {
     ShelfSettings {
+        on: true,
         copied: CopiedSettings {
             on: true,
             trigger,

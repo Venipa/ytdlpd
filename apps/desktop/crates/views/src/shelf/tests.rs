@@ -47,11 +47,13 @@ fn rig(cx: &mut TestAppContext) -> Rig {
         }
         std::thread::sleep(Duration::from_millis(5));
     }
-    Rig {
+    let rig = Rig {
         app,
         refused: Default::default(),
         _dir: dir,
-    }
+    };
+    rig.settings(cx, |s| s.on = true);
+    rig
 }
 
 impl Rig {

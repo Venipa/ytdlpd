@@ -66,8 +66,15 @@ fn open(
         };
         state::init(args, cx).unwrap()
     });
-    app.settings
-        .update(cx, |s, cx| s.update(|s| change(&mut s.shelf), cx));
+    app.settings.update(cx, |s, cx| {
+        s.update(
+            |s| {
+                s.shelf.on = true;
+                change(&mut s.shelf)
+            },
+            cx,
+        )
+    });
     let written: Rc<Cell<usize>> = Default::default();
     cx.update(|cx| {
         let count = written.clone();

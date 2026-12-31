@@ -188,8 +188,8 @@ pub struct CopiedSettings {
     pub trigger: CopiedTrigger,
 }
 
-/// The drop shelf.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// The drop shelf. Off until somebody switches it on.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ShelfSettings {
     pub on: bool,
@@ -197,17 +197,6 @@ pub struct ShelfSettings {
     pub choices: ShelfChoices,
     pub after: ShelfAfter,
     pub copied: CopiedSettings,
-}
-impl Default for ShelfSettings {
-    fn default() -> Self {
-        Self {
-            on: true,
-            place: Default::default(),
-            choices: Default::default(),
-            after: Default::default(),
-            copied: Default::default(),
-        }
-    }
 }
 
 /// Remembered window geometry.
@@ -455,13 +444,13 @@ mod tests {
     #[test]
     fn a_settings_file_without_the_shelf_loads() {
         let s: Settings = serde_json::from_str(r#"{"theme":"x"}"#).unwrap();
-        assert!(s.shelf.on);
+        assert!(!s.shelf.on, "it comes out only once switched on");
         assert_eq!(
             (s.shelf.choices, s.shelf.after),
             (ShelfChoices::Rows, ShelfAfter::Confirm)
         );
         let s: Settings = serde_json::from_str(
-            r#"{"shelf":{"after":"stay","choices":"buttons","place":{"x":0.5}}}"#,
+            r#"{"shelf":{"on":true,"after":"stay","choices":"buttons","place":{"x":0.5}}}"#,
         )
         .unwrap();
         assert!(s.shelf.on);

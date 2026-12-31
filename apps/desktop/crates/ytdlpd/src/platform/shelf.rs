@@ -728,6 +728,8 @@ pub fn open_scene(name: &str, cx: &mut App) -> bool {
     // a picture watches nothing of the user's
     if name.starts_with("shelf-") {
         cx.global_mut::<Watcher>().deaf = true;
+        let settings = AppState::global(cx).settings;
+        settings.update(cx, |s, cx| s.update(|s| s.shelf.on = true, cx));
         follow(cx);
     }
     // the settings page with copied links on, in the main window
@@ -818,7 +820,10 @@ mod tests {
                 .update(cx, |s, cx| s.update(|s| change(&mut s.shelf), cx));
             cx.run_until_parked();
         };
-        set(cx, |shelf| shelf.after = domain::ShelfAfter::Stay);
+        set(cx, |shelf| {
+            shelf.on = true;
+            shelf.after = domain::ShelfAfter::Stay;
+        });
         app.shelf.update(cx, |s, cx| {
             s.set_screen(Bounds::new(
                 point(px(0.), px(0.)),

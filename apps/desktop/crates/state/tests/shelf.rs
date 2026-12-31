@@ -86,7 +86,13 @@ fn rig(cx: &mut TestAppContext) -> Rig {
         cx.update(|cx| app.downloads.read(cx).loaded())
     });
     app.settings.update(cx, |s, cx| {
-        s.update(|s| s.last_preset = "video:1080".into(), cx)
+        s.update(
+            |s| {
+                s.last_preset = "video:1080".into();
+                s.shelf.on = true;
+            },
+            cx,
+        )
     });
     Rig {
         app,
