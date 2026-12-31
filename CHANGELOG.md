@@ -8,6 +8,7 @@
 
 - The download bar in the browser now shows on Reddit's video player.
 - On X the bar also shows on portrait videos and in the video viewer, and no longer for a video behind an open picture.
+- The sidebar scrolls when the window is too short for it. A failed update no longer pushes the tools out of the window.
 
 ## 1.2.1 - 2026-12-31
 

@@ -489,4 +489,4 @@ impl Element for Slide {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

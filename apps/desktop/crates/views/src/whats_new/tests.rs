@@ -15,7 +15,7 @@ use super::ShowWhatsNew;
 use crate::downloads::Key;
 use crate::workspace::Workspace;
 
-struct Rig {
+pub(crate) struct Rig {
     app: AppState,
     dir: tempfile::TempDir,
 }
@@ -42,7 +42,7 @@ impl Rig {
 }
 
 /// An app over a database that version `last` used, with a few downloads in it.
-fn rig(cx: &mut TestAppContext, last: &str, first_run: bool) -> Rig {
+pub(crate) fn rig(cx: &mut TestAppContext, last: &str, first_run: bool) -> Rig {
     cx.executor().allow_parking();
     let dir = tempfile::tempdir().unwrap();
     let paths = Paths::resolve(Some(dir.path()));
@@ -98,14 +98,14 @@ fn settle(
 }
 
 /// Lets whatever is under way (database reads, the tool check, frames) finish.
-fn rest(cx: &mut VisualTestContext) {
+pub(crate) fn rest(cx: &mut VisualTestContext) {
     for _ in 0..60 {
         cx.run_until_parked();
         std::thread::sleep(Duration::from_millis(5));
     }
 }
 
-fn window<'a>(
+pub(crate) fn window<'a>(
     cx: &'a mut TestAppContext,
     scene: Option<&'static str>,
     wide: f32,

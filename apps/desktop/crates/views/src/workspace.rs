@@ -1,12 +1,13 @@
+use std::cell::Cell;
 use std::time::Duration;
 
 use domain::{ToolKind, ToolSource, ToolState, ToolStatus};
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, Context, ElementId, Entity, FocusHandle, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, SharedString, Window, WindowControlArea, div, px,
-    svg,
+    Animation, AnimationExt as _, AnyElement, Bounds, Context, ElementId, Entity, FocusHandle,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollHandle, SharedString,
+    Window, WindowControlArea, div, point, px, svg,
 };
 use i18n::t;
 use input::{
@@ -19,7 +20,7 @@ use state::AppState;
 use state::updates::changelog;
 use ui::{
     Activate, ActiveTheme as _, Deselect, NextField, Perch, PreviousField, ProgressRule, Rule,
-    SelectNext, SelectPrevious, Tipped as _, WindowControls,
+    Scrollbar, Scroller, SelectNext, SelectPrevious, Tipped as _, WindowControls,
 };
 
 use crate::downloads::{Downloads, Key};
@@ -49,6 +50,19 @@ pub(crate) fn list_shows_numbers(window: &Window, cx: &gpui::App) -> bool {
     let sidebar = if width < px(NARROW) { RAIL } else { SIDEBAR };
     let thumbs = AppState::global(cx).settings.read(cx).get().show_thumbnails;
     Columns::for_width(width - px(sidebar), cx.theme().metrics.gutter, thumbs).call
+}
+
+/// Scrolls by the least that shows all of `row`, given where it is drawn now. Returns whether
+/// anything had to move.
+fn reveal(scroll: &ScrollHandle, row: Bounds<Pixels>) -> bool {
+    let view = scroll.bounds();
+    let above = (view.top() - row.top()).max(Pixels::ZERO);
+    let below = (row.bottom() - view.bottom()).max(Pixels::ZERO);
+    // a row taller than the view shows its top
+    let by = if above > Pixels::ZERO { above } else { -below };
+    let at = scroll.offset();
+    scroll.set_offset(point(at.x, at.y + by));
+    by != Pixels::ZERO
 }
 
 /// What the sidebar says about one tool.
@@ -87,6 +101,10 @@ pub struct Workspace {
     logs: Entity<LogsView>,
     toasts: Entity<ToastLayer>,
     settings: Entity<SettingsView>,
+    /// Scrolls the sidebar's pages; its foot stays put.
+    nav_bar: Entity<Scrollbar>,
+    /// The settings page the sidebar last scrolled to.
+    shown: Cell<Option<SettingsPage>>,
     app: AppState,
     /// Whether the first run was finished in an earlier session; `None` until read.
     first_run_done: Option<bool>,
@@ -204,6 +222,8 @@ impl Workspace {
             logs,
             toasts,
             settings,
+            nav_bar: cx.new(|cx| Scrollbar::new(ScrollHandle::new()).watching(cx.entity_id())),
+            shown: Cell::new(None),
             app,
             first_run_done: None,
             pinned: scene.is_some(),
@@ -285,7 +305,8 @@ impl Workspace {
     /// The left sidebar: Downloads with its count of unfinished jobs, Logs, and Settings with its
     /// pages nested under it while Settings is open. Below `NARROW` it folds to an icon rail
     /// whose items name themselves in tooltips, and the open Settings group lists its pages there
-    /// as icons too.
+    /// as icons too. The pages scroll when the window is too short for them; the update line and
+    /// the tools under them always keep their full height.
     fn sidebar(
         &self,
         current: Destination,
@@ -345,6 +366,8 @@ impl Workspace {
             .expanded(open.is_some())
         })
         .on_click(|_, _, cx| router::open_settings(cx));
+        // a page opened from elsewhere (the tools block, a shortcut) may be scrolled away
+        let moved = self.shown.replace(open) != open;
         let pages = open.map(|open| {
             let rows = SettingsPage::ALL.iter().enumerate().map(|(index, page)| {
                 let page = *page;
@@ -360,10 +383,23 @@ impl Workspace {
                 )
                 .aria_position_in_set(index + 1)
                 .aria_size_of_set(SettingsPage::ALL.len())
+                .when(page == open, |row| {
+                    row.debug_selector(|| "sidebar-open".into())
+                })
                 .on_click(move |_, _, cx| router::navigate(Destination::Settings(page), cx))
             });
+            let scroll = self.nav_bar.read(cx).scroll().clone();
+            let at = SettingsPage::ALL.iter().position(|page| *page == open);
             div()
+                .when(moved, |this| {
+                    this.on_children_prepainted(move |rows, window, cx| {
+                        if at.is_some_and(|at| reveal(&scroll, rows[at])) {
+                            window.defer(cx, |window, _| window.refresh());
+                        }
+                    })
+                })
                 .id("nav-settings-pages")
+                .debug_selector(|| "sidebar-pages".into())
                 .role(Role::Group)
                 .aria_label(i18n::lookup("nav-settings", None))
                 .flex()
@@ -389,17 +425,38 @@ impl Workspace {
             .flex_col()
             .flex_none()
             .w(px(if rail { RAIL } else { SIDEBAR }))
-            .gap(px(2.))
-            .p(theme.metrics.pad)
             .border_r_1()
             .border_color(theme.sidebar_border)
-            .child(downloads)
-            .child(logs)
-            .child(settings)
-            .children(pages)
-            .child(div().flex_1())
-            .children(crate::update_line::update_line(&self.app, rail, window, cx))
-            .child(self.tools_block(rail, window, cx))
+            .child(
+                div()
+                    .debug_selector(|| "sidebar-scroll".into())
+                    .flex_1()
+                    .min_h_0()
+                    .child(
+                        Scroller::new("sidebar-scroll", &self.nav_bar).child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.))
+                                // the bar fits into this margin, so it covers no row
+                                .p(theme.metrics.pad)
+                                .child(downloads)
+                                .child(logs)
+                                .child(settings)
+                                .children(pages),
+                        ),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_none()
+                    .gap(px(2.))
+                    .p(theme.metrics.pad)
+                    .children(crate::update_line::update_line(&self.app, rail, window, cx))
+                    .child(self.tools_block(rail, window, cx)),
+            )
             .into_any_element()
     }
 
@@ -560,6 +617,7 @@ impl Workspace {
         let block = ui::focusable(div().id(id.clone()), &id, window, cx)
             .role(Role::Button)
             .aria_label(t!("tools-block-label", summary = summary))
+            .debug_selector(|| "sidebar-tools".into())
             .flex()
             .flex_col()
             .flex_none()
@@ -837,8 +895,83 @@ impl Render for Workspace {
 #[cfg(test)]
 mod tests {
     use domain::{EngineError, ErrorCode, ToolKind, ToolState, ToolStatus};
+    use gpui::{Bounds, Pixels, TestAppContext, VisualTestContext, point, px};
+    use router::{Destination, SettingsPage};
 
     use super::{Mark, mark};
+    use crate::whats_new::tests::{rest, rig, window};
+
+    fn bounds(cx: &mut VisualTestContext, name: &'static str) -> Bounds<Pixels> {
+        cx.debug_bounds(name)
+            .unwrap_or_else(|| panic!("{name} is not drawn"))
+    }
+
+    fn open(page: SettingsPage, cx: &mut VisualTestContext) {
+        cx.update(|_, cx| router::navigate(Destination::Settings(page), cx));
+        rest(cx);
+    }
+
+    #[gpui::test]
+    fn a_failed_update_never_pushes_the_tools_out_of_the_window(cx: &mut TestAppContext) {
+        let _rig = rig(cx, "999.0.0", false);
+        // the least height with the wide bar and with the icon rail, and the first size
+        for (wide, high) in [(900., 400.), (480., 400.), (1100., 720.)] {
+            let (_view, cx) = window(cx, Some("update-unverified"), wide, high);
+            open(SettingsPage::General, cx);
+            let tools = bounds(cx, "sidebar-tools");
+            assert_eq!(tools.bottom(), px(high - 8.), "{wide} x {high}: {tools:?}");
+            // and the pages end above the foot instead of running under it
+            let pages = bounds(cx, "sidebar-scroll");
+            assert!(pages.bottom() <= tools.top(), "{pages:?} {tools:?}");
+            assert!(pages.size.height > px(60.), "{pages:?}");
+            cx.update(|window, _| window.remove_window());
+        }
+    }
+
+    #[gpui::test]
+    fn the_wheel_scrolls_the_pages_and_leaves_the_tools(cx: &mut TestAppContext) {
+        let _rig = rig(cx, "999.0.0", false);
+        let (_view, cx) = window(cx, Some("update-unverified"), 1100., 500.);
+        open(SettingsPage::General, cx);
+        let (pages, tools) = (bounds(cx, "sidebar-pages"), bounds(cx, "sidebar-tools"));
+        assert!(pages.bottom() > tools.top(), "nothing to scroll: {pages:?}");
+        cx.simulate_event(gpui::ScrollWheelEvent {
+            position: point(px(60.), px(100.)),
+            delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-2000.))),
+            ..Default::default()
+        });
+        rest(cx);
+        let pages = bounds(cx, "sidebar-pages");
+        assert!(pages.bottom() <= bounds(cx, "sidebar-scroll").bottom());
+        assert_eq!(bounds(cx, "sidebar-tools"), tools);
+    }
+
+    #[gpui::test]
+    fn the_open_page_is_scrolled_into_view(cx: &mut TestAppContext) {
+        let _rig = rig(cx, "999.0.0", false);
+        let (_view, cx) = window(cx, Some("update-unverified"), 1100., 500.);
+        for page in [SettingsPage::About, SettingsPage::General] {
+            // from another page, as the tools block and the shortcuts do
+            cx.update(|_, cx| router::navigate(Destination::Logs, cx));
+            rest(cx);
+            open(page, cx);
+            let (row, view) = (bounds(cx, "sidebar-open"), bounds(cx, "sidebar-scroll"));
+            assert!(
+                row.top() >= view.top() && row.bottom() <= view.bottom(),
+                "{page:?}: {row:?} outside {view:?}"
+            );
+        }
+    }
+
+    #[gpui::test]
+    fn with_room_for_all_the_sidebar_does_not_scroll(cx: &mut TestAppContext) {
+        let _rig = rig(cx, "999.0.0", false);
+        let (_view, cx) = window(cx, Some("logs"), 1100., 900.);
+        open(SettingsPage::About, cx);
+        let (pages, view) = (bounds(cx, "sidebar-pages"), bounds(cx, "sidebar-scroll"));
+        assert!(pages.bottom() < view.bottom() && pages.top() > view.top());
+        assert_eq!(bounds(cx, "sidebar-tools").bottom(), px(892.));
+    }
 
     fn tool(kind: ToolKind, state: ToolState) -> ToolStatus {
         ToolStatus {
