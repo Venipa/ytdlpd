@@ -5,6 +5,7 @@
 //! for capture changes says when one starts and ends. Nothing runs between drags. The pointer is
 //! looked at every [`LOOK`] while a button holds a drag; there is no mouse hook.
 use std::cell::RefCell;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use domain::{ShelfPlace, ShelfSettings};
@@ -16,8 +17,8 @@ use gpui::{
 };
 use raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
 use state::AppState;
-use state::shelf::{Frame, Phase, layout, place_bounds};
-use views::shelf::{Event, ShelfView};
+use state::shelf::{Frame, Phase, Screen, layout, place_bounds, screen_for};
+use views::shelf::{Desk, Event, ShelfView};
 use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
 use windows_sys::Win32::Graphics::Dwm::{DWMWA_TRANSITIONS_FORCEDISABLED, DwmSetWindowAttribute};
 use windows_sys::Win32::Graphics::Gdi::{
@@ -90,24 +91,6 @@ fn step(look: Look) -> Step {
         None if look.on && look.in_place && !look.refused && !look.full_screen => Step::Open,
         None => Step::Nothing,
     }
-}
-
-/// A screen as the shelf needs it: its work area in gpui's logical coordinates, and its scale.
-#[derive(Debug, Clone, PartialEq)]
-struct Screen {
-    id: String,
-    display: DisplayId,
-    work: Bounds<Pixels>,
-    scale: f32,
-    main: bool,
-}
-
-/// The screen the settings name, else the main one.
-fn choose<'a>(screens: &'a [Screen], wanted: Option<&str>) -> Option<&'a Screen> {
-    let named = screens.iter().find(|s| wanted == Some(s.id.as_str()));
-    named
-        .or_else(|| screens.iter().find(|s| s.main))
-        .or_else(|| screens.first())
 }
 
 /// `b` in the screen's own pixels: left, top, right, bottom.
@@ -192,6 +175,8 @@ struct Watcher {
     drag: u64,
     refused: bool,
     window: Option<Open>,
+    /// The shelf Try it shows; it goes by itself, or when a drag starts.
+    preview: Option<WindowHandle<ShelfView>>,
     /// Every window opened and not yet reported closed: a refused one is forgotten before it goes.
     ours: Vec<WindowId>,
     looking: Option<Task<()>>,
@@ -218,6 +203,10 @@ pub fn install(cx: &mut App) {
     let (tx, mut rx) = unbounded();
     HOOKED.set(Some((tx, 0)));
     cx.set_global(Watcher::default());
+    cx.set_global(Desk {
+        screens: Rc::new(screens),
+        try_it: Rc::new(try_it),
+    });
     let pump = cx.spawn(async move |cx| {
         while let Some(drag) = rx.next().await {
             cx.update(|cx| match drag {
@@ -264,6 +253,7 @@ fn follow(cx: &mut App) {
         watcher.hook = 0;
         watcher.looking = None;
         close(cx);
+        end_preview(cx);
     }
 }
 
@@ -286,6 +276,8 @@ fn button_down() -> bool {
 // shortcut: a card left from the last drop is not grown to the place for a new drag, so that drag
 // only hits where the card lies; grow it when people drop twice within its three seconds
 fn started(cx: &mut App) {
+    // the real one takes its place
+    end_preview(cx);
     let watcher = cx.global_mut::<Watcher>();
     watcher.drag += 1;
     watcher.refused = false;
@@ -338,6 +330,7 @@ fn screens(cx: &App) -> Vec<Screen> {
             Screen {
                 id: d.uuid().map(|u| u.to_string()).unwrap_or_default(),
                 display: d.id(),
+                bounds: d.bounds(),
                 work: d.visible_bounds(),
                 scale: x as f32 / 96.0,
                 main: main == Some(d.id()),
@@ -347,7 +340,7 @@ fn screens(cx: &App) -> Vec<Screen> {
 }
 
 fn screen(place: &ShelfPlace, cx: &App) -> Option<Screen> {
-    choose(&screens(cx), place.screen.as_deref()).cloned()
+    screen_for(&screens(cx), place.screen.as_deref()).cloned()
 }
 
 /// Whether a program fills the screen the shelf would stand on.
@@ -484,6 +477,41 @@ fn close(cx: &mut App) {
             .update(cx, |_, window, _| window.remove_window())
             .ok();
         cx.global_mut::<Watcher>().window = None;
+    }
+}
+
+/// The shelf at its place for a moment, as it first comes out: nothing is added and nothing read.
+fn try_it(cx: &mut App) {
+    end_preview(cx);
+    let shelf = settings(cx);
+    let Some(screen) = screen(&shelf.place, cx) else {
+        return;
+    };
+    let layout = layout(Frame {
+        work: screen.work,
+        place: &shelf.place,
+        choices: shelf.choices,
+        rows: &[],
+        ending: None,
+    });
+    let bounds = layout.window;
+    let default = AppState::global(cx).default_preset("", cx);
+    let view = move |window: &mut gpui::Window, cx: &mut gpui::Context<ShelfView>| {
+        ShelfView::preview(layout, default, window, cx)
+    };
+    let Some(handle) = window(bounds, screen.display, view, cx) else {
+        return;
+    };
+    cx.global_mut::<Watcher>().preview = Some(handle);
+    place(handle, bounds, screen.scale, cx);
+}
+
+fn end_preview(cx: &mut App) {
+    if let Some(handle) = cx.global_mut::<Watcher>().preview.take() {
+        // one that has gone by itself only fails this
+        handle
+            .update(cx, |_, window, _| window.remove_window())
+            .ok();
     }
 }
 
@@ -738,10 +766,12 @@ mod tests {
     }
 
     fn screen_at(id: &str, x: f32, y: f32, scale: f32, main: bool) -> Screen {
+        let work = Bounds::new(point(px(x), px(y)), size(px(1920.), px(1040.)));
         Screen {
             id: id.into(),
             display: DisplayId::new(1),
-            work: Bounds::new(point(px(x), px(y)), size(px(1920.), px(1040.))),
+            bounds: work,
+            work,
             scale,
             main,
         }
@@ -753,10 +783,10 @@ mod tests {
             screen_at("a", 0., 0., 1.0, false),
             screen_at("b", -1280., -200., 1.5, true),
         ];
-        assert_eq!(choose(&screens, Some("a")).unwrap().id, "a");
-        assert_eq!(choose(&screens, Some("gone")).unwrap().id, "b");
-        assert_eq!(choose(&screens, None).unwrap().id, "b");
-        assert!(choose(&[], None).is_none());
+        assert_eq!(screen_for(&screens, Some("a")).unwrap().id, "a");
+        assert_eq!(screen_for(&screens, Some("gone")).unwrap().id, "b");
+        assert_eq!(screen_for(&screens, None).unwrap().id, "b");
+        assert!(screen_for(&[], None).is_none());
     }
 
     #[test]

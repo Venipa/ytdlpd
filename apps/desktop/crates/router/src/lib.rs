@@ -14,6 +14,8 @@ pub enum SettingsPage {
     Formats,
     Network,
     Browser,
+    /// Listed on Windows only: the shelf comes out nowhere else yet.
+    Shelf,
     Cookies,
     Rules,
     Tools,
@@ -23,20 +25,40 @@ pub enum SettingsPage {
 }
 
 impl SettingsPage {
-    /// Every page, top to bottom.
-    pub const ALL: [Self; 11] = [
-        Self::General,
-        Self::Downloads,
-        Self::Formats,
-        Self::Network,
-        Self::Browser,
-        Self::Cookies,
-        Self::Rules,
-        Self::Tools,
-        Self::Appearance,
-        Self::Updates,
-        Self::About,
-    ];
+    /// Every page of this system, top to bottom.
+    pub const ALL: &'static [Self] = Self::listed(cfg!(windows));
+
+    /// The pages of a system; `windows` has the drop shelf.
+    const fn listed(windows: bool) -> &'static [Self] {
+        const ALL: [SettingsPage; 11] = [
+            SettingsPage::General,
+            SettingsPage::Downloads,
+            SettingsPage::Formats,
+            SettingsPage::Network,
+            SettingsPage::Browser,
+            SettingsPage::Cookies,
+            SettingsPage::Rules,
+            SettingsPage::Tools,
+            SettingsPage::Appearance,
+            SettingsPage::Updates,
+            SettingsPage::About,
+        ];
+        const WITH: [SettingsPage; 12] = [
+            SettingsPage::General,
+            SettingsPage::Downloads,
+            SettingsPage::Formats,
+            SettingsPage::Network,
+            SettingsPage::Browser,
+            SettingsPage::Shelf,
+            SettingsPage::Cookies,
+            SettingsPage::Rules,
+            SettingsPage::Tools,
+            SettingsPage::Appearance,
+            SettingsPage::Updates,
+            SettingsPage::About,
+        ];
+        if windows { &WITH } else { &ALL }
+    }
 
     /// The id the page is announced and stored by.
     pub fn id(self) -> &'static str {
@@ -46,6 +68,7 @@ impl SettingsPage {
             Self::Formats => "formats",
             Self::Network => "network",
             Self::Browser => "browser",
+            Self::Shelf => "shelf",
             Self::Cookies => "cookies",
             Self::Rules => "rules",
             Self::Tools => "tools",
@@ -63,6 +86,7 @@ impl SettingsPage {
             Self::Formats => "set-page-formats",
             Self::Network => "set-page-network",
             Self::Browser => "set-page-browser",
+            Self::Shelf => "set-page-shelf",
             Self::Cookies => "set-page-cookies",
             Self::Rules => "set-page-rules",
             Self::Tools => "set-page-tools",
@@ -74,7 +98,7 @@ impl SettingsPage {
 
     /// The page an id names.
     pub fn from_id(id: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|page| page.id() == id)
+        Self::ALL.iter().copied().find(|page| page.id() == id)
     }
 }
 
@@ -148,12 +172,26 @@ mod tests {
 
     #[test]
     fn settings_pages_round_trip_and_light_one_entry() {
-        for page in SettingsPage::ALL {
+        for &page in SettingsPage::ALL {
             assert_eq!(SettingsPage::from_id(page.id()), Some(page));
         }
         let a = Destination::Settings(SettingsPage::General);
         let b = Destination::Settings(SettingsPage::About);
         assert!(a.same_section(&b));
         assert!(!a.same_section(&Destination::Logs));
+    }
+
+    /// Off Windows the page is nowhere: not in the side bar, not by its id.
+    #[test]
+    fn the_drop_shelf_page_is_listed_on_windows_only() {
+        let with = SettingsPage::listed(true);
+        let without = SettingsPage::listed(false);
+        let at = with.iter().position(|p| *p == SettingsPage::Shelf);
+        assert_eq!(at, Some(5), "next to Browser");
+        assert_eq!(with[4], SettingsPage::Browser);
+        assert!(!without.contains(&SettingsPage::Shelf));
+        assert_eq!(with.len(), without.len() + 1);
+        let here = SettingsPage::from_id("shelf");
+        assert_eq!(here.is_some(), cfg!(windows));
     }
 }

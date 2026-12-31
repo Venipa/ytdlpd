@@ -3,7 +3,7 @@
 ### New
 
 - On macOS and Linux, an update now shows the same small window as on Windows, and says so when it could not be installed.
-- Drop shelf on Windows: drag a link to the top right corner of the screen and a shelf comes out. Drop it on a format, or anywhere else on the shelf for your default.
+- Drop shelf on Windows: drag a link to the top right corner of the screen and a shelf comes out. Drop it on a format, or anywhere else on the shelf for your default. Its place, its look and what follows a drop are in Settings, Drop shelf.
 - Drag a link, or marked text with links in it, from the browser onto the window to add it.
 
 ### Fixed
@@ -11,6 +11,7 @@
 - The download bar in the browser now shows on Reddit's video player.
 - On X the bar also shows on portrait videos and in the video viewer, and no longer for a video behind an open picture.
 - When GitHub takes no more requests from your network, the update check says until when and checks again by itself.
+- The time line of a notification runs smoothly instead of in steps.
 - The sidebar scrolls when the window is too short for it. A failed update no longer pushes the tools out of the window.
 
 ## 1.2.1 - 2026-12-31

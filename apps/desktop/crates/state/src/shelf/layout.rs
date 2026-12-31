@@ -99,8 +99,8 @@ pub struct Frame<'a> {
     pub ending: Option<f32>,
 }
 
-/// The smallest side of a place, in pixels.
-const LEAST: f32 = 40.0;
+/// The smallest side of a place, in pixels: less is too small to hit with a drag.
+pub const LEAST: f32 = 80.0;
 
 /// The place in screen coordinates, kept inside the work area whatever the file says.
 pub fn place_bounds(place: &ShelfPlace, work: Bounds<Pixels>) -> Bounds<Pixels> {

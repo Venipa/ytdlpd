@@ -310,3 +310,4 @@ Dev builds use `ytdlpd.dev`. Never literal paths: `storage::app_dir_name()`.
 - State: `state::shelf` (no window): links, the two timers, rows, `layout` and `target_at`. Highlight and drop both go through `target_at`.
 - View (`views/src/shelf.rs`): draws from the state only, every block at the bounds `Layout` gives, and hands drag events to it. `--screen shelf-<name>` opens a made-up state for pictures, `shelf-live` the real window without the watcher.
 - macOS and Linux have no watcher yet: dragging into the main window works, the shelf does not come out.
+- Settings page (`views/src/screens/settings/shelf.rs`): the map, the watcher and the state share the geometry (`state/src/shelf/place.rs` with `place_bounds`). The screens and "Try it" come from `views::shelf::Desk`, a global only the Windows watcher registers; the page itself is left out of `SettingsPage::ALL` elsewhere.

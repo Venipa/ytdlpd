@@ -366,3 +366,34 @@ set-browser-device-line = { $origin } · last seen { $seen }
 set-browser-device-connected = { $origin } · connected
 set-browser-remove = Remove
 set-browser-remove-name = Remove { $name }
+
+set-page-shelf = Drop shelf
+set-shelf = Drop shelf
+set-shelf-desc = Drag a link to this place to download it.
+set-shelf-map = Your screens
+set-shelf-map-hint = Snaps to corners and edges. Pull a free side or corner to resize it.
+set-shelf-screen = { $n }
+set-shelf-screen-main = { $n }, main
+set-shelf-place = Place of the shelf on screen { $n }: { $left }% from the left, { $top }% from the top, { $width }% wide, { $height }% high
+set-shelf-place-keys = Arrow keys move it. Shift and arrow keys resize it.
+set-shelf-resize = { $side ->
+    [n] Resize at the top
+    [s] Resize at the bottom
+    [w] Resize at the left
+    [e] Resize at the right
+    [nw] Resize at the top left
+    [ne] Resize at the top right
+    [sw] Resize at the bottom left
+   *[se] Resize at the bottom right
+  }
+set-shelf-gone = The screen you chose is not connected. The shelf uses the main screen.
+set-shelf-try = Try it
+set-shelf-choices = Choices
+set-shelf-choices-desc = How the formats stand in the shelf.
+set-shelf-rows = Rows
+set-shelf-buttons = Buttons
+set-shelf-after = After dropping
+set-shelf-after-desc = What the shelf does once you let go.
+set-shelf-confirm = Confirm with Undo
+set-shelf-leave = Leave at once
+set-shelf-stay = Stay with a list

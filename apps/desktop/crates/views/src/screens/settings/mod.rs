@@ -10,6 +10,7 @@ mod look;
 mod miniature;
 mod pages;
 mod rules;
+mod shelf;
 mod themes;
 
 pub use look::{apply_stored, apply_window, look_of, overrides_of};
@@ -66,6 +67,8 @@ pub struct SettingsView {
     cookie_note: Option<(SharedString, bool)>,
     /// The Cookies page: domains per set, the search field, the editor, a browser being read.
     cookie_page: cookies::CookiePage,
+    /// The Drop shelf page: the map's room and the drag on it.
+    shelf_page: shelf::ShelfPage,
     /// The Site rules editor, while a rule is open.
     rule_editor: Option<rules::RuleEditor>,
     /// The proxy switch is on while the address is still empty.
@@ -186,6 +189,7 @@ impl SettingsView {
             popovers: Popovers::default(),
             cookie_note: None,
             cookie_page: cookies::CookiePage::new(cx),
+            shelf_page: Default::default(),
             rule_editor: None,
             proxy_open: false,
             rate_open: false,
@@ -683,6 +687,7 @@ pub(crate) fn page_icon(page: SettingsPage) -> &'static str {
         SettingsPage::Formats => "icons/film.svg",
         SettingsPage::Network => "icons/radio.svg",
         SettingsPage::Browser => "icons/compass.svg",
+        SettingsPage::Shelf => "icons/monitor.svg",
         SettingsPage::Cookies => "icons/cookie.svg",
         SettingsPage::Rules => "icons/funnel.svg",
         SettingsPage::Tools => "icons/settings.svg",
@@ -748,6 +753,7 @@ impl Render for SettingsView {
             SettingsPage::Formats => self.page_formats(&s, cx),
             SettingsPage::Network => self.page_network(&s, window, cx),
             SettingsPage::Browser => self.page_browser(&s, cx),
+            SettingsPage::Shelf => self.page_shelf(&s, window, cx),
             SettingsPage::Cookies => self.page_cookies(&s, window, cx),
             SettingsPage::Rules => self.page_rules(&s, window, cx),
             SettingsPage::Tools => self.page_tools(cx),

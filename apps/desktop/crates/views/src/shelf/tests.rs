@@ -360,6 +360,47 @@ fn every_scene_has_a_row_for_every_cell(_: &mut TestAppContext) {
         }
     }
     assert!(ShelfView::scene_content("shelf-nothing").is_none());
-    let p = domain::Preset::Video(domain::VideoQuality::P1080);
-    assert_eq!(format_name(p).as_ref(), "1080p mp4");
+}
+
+/// The file is an mp4 or an mkv, whatever the video's codecs fit into: no name promises one.
+#[gpui::test]
+fn a_format_is_named_without_a_file_type_and_best_says_of_what(_: &mut TestAppContext) {
+    use domain::{AudioFormat, Preset, VideoQuality};
+    for (preset, name) in [
+        (Preset::Video(VideoQuality::P1080), "1080p"),
+        (Preset::Video(VideoQuality::Best), "Best video"),
+        (Preset::Audio(AudioFormat::Best), "Best audio"),
+        (Preset::Audio(AudioFormat::Mp3), "mp3"),
+    ] {
+        assert_eq!(format_name(preset).as_ref(), name);
+    }
+}
+
+/// Try it in Settings: the shelf stands there, takes nothing that is dragged onto it and leaves.
+#[gpui::test]
+fn a_preview_shows_the_header_takes_no_drop_and_leaves_by_itself(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let layout = state::shelf::layout(state::shelf::Frame {
+        work: gpui::bounds(point(px(0.), px(0.)), gpui::size(px(1920.), px(1040.))),
+        place: &Default::default(),
+        choices: ShelfChoices::Rows,
+        rows: &[],
+        ending: None,
+    });
+    {
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            ShelfView::preview(layout, domain::Preset::DEFAULT, window, cx)
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("shelf-header").is_some());
+        enter(cx, point(px(5.), px(5.)), LINK);
+        over(cx, point(px(20.), px(20.)));
+        drop_at(cx, point(px(20.), px(20.)));
+    }
+    assert_eq!(rig.phase(cx), Phase::Hidden);
+    assert!(rig.rows(cx).is_empty());
+    assert!(!closed(cx));
+    cx.executor().advance_clock(super::PREVIEW + SLIDE * 2);
+    cx.run_until_parked();
+    assert!(closed(cx));
 }

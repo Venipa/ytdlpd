@@ -2,12 +2,14 @@
 //! adds and how it ends. The view draws from [`Shelf`] and asks it for the target and the layout.
 mod layout;
 mod links;
+mod place;
 
 pub use layout::{
     BORDER, BUTTON, Choice, Edge, FOOTER, Frame, GAP, HEADER, LABEL, LINE, LIST_ROWS, Layout, PAD,
     ROW, SIDE, Section, SectionKind, Target, UNDER_BUTTONS, WIDTH, layout, place_bounds, target_at,
 };
 pub use links::{file_links, links};
+pub use place::{Grip, Screen, ScreenMap, dragged, free_sides, nudged, screen_for};
 
 use std::collections::HashSet;
 use std::time::Duration;

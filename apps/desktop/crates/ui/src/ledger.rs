@@ -287,6 +287,7 @@ pub struct Chip {
     label: SharedString,
     count: Option<usize>,
     selected: bool,
+    disabled: bool,
     on_click: Option<ClickHandler>,
 }
 
@@ -298,8 +299,15 @@ impl Chip {
             label: label.into(),
             count: None,
             selected: false,
+            disabled: false,
             on_click: None,
         }
+    }
+
+    /// Takes no press and no focus, for a choice that cannot be made now.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 
     /// Shows a count after the label.
@@ -333,8 +341,13 @@ impl RenderOnce for Chip {
             None => self.label.to_string(),
         };
         let id = self.id.clone();
-        crate::focus::focusable(div().id(self.id.clone()), &self.id, window, cx)
-            .role(Role::Button)
+        let enabled = !self.disabled;
+        let chip = div().id(self.id.clone());
+        let chip = match enabled {
+            true => crate::focus::focusable(chip, &self.id, window, cx),
+            false => chip,
+        };
+        chip.role(Role::Button)
             .aria_label(name)
             .flex()
             .flex_none()
@@ -344,7 +357,7 @@ impl RenderOnce for Chip {
             .px(CHIP_INSET)
             .rounded(theme.radius)
             .border_1()
-            .cursor_pointer()
+            .when(enabled, |this| this.cursor_pointer())
             .whitespace_nowrap()
             .text_size(theme.text(Text::Label))
             // the chosen chip takes the sidebar's filled pill; the others are bare, muted text
@@ -357,7 +370,7 @@ impl RenderOnce for Chip {
                 true => theme.foreground,
                 false => theme.muted_foreground,
             })
-            .when(!selected, |this| {
+            .when(!selected && enabled, |this| {
                 this.hover(|style| style.bg(theme.table_hover).text_color(theme.foreground))
                     .active(|style| style.bg(theme.secondary_hover))
             })
@@ -370,7 +383,9 @@ impl RenderOnce for Chip {
                         .child(grouped(count)),
                 )
             })
-            .when_some(self.on_click, |this, handler| this.on_click(handler))
+            .when_some(self.on_click.filter(|_| enabled), |this, handler| {
+                this.on_click(handler)
+            })
             .map(|this| crate::motion::pressing(this, &id, crate::motion::PRESS_SCALE, window, cx))
     }
 }

@@ -1,9 +1,10 @@
 //! The drop shelf's window. It draws from [`state::shelf`] only and puts every block exactly where
 //! [`Layout`] says, so what is seen is what `target_at` answers. The window itself is opened and
 //! placed by the platform layer.
+use std::rc::Rc;
 use std::time::Duration;
 
-use domain::{DownloadStatus, Preset};
+use domain::{AudioFormat, DownloadStatus, Preset, VideoQuality};
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
@@ -14,7 +15,8 @@ use gpui::{
 use i18n::t;
 use state::AppState;
 use state::shelf::{
-    Came, Choice, Done, Dropped, Edge, Header, Info, Layout, Phase, Row, SectionKind, Shelf, Target,
+    Came, Choice, Done, Dropped, Edge, Header, Info, Layout, Phase, Row, Screen, SectionKind,
+    Shelf, Target,
 };
 use ui::{
     ActiveTheme as _, Button, MONO, ProgressRule, Rule, Scrollbar, Scroller, Text, Theme,
@@ -25,6 +27,8 @@ use crate::{UI_FONT, format, ink, os};
 
 /// The way in and the way out.
 const SLIDE: Duration = Duration::from_millis(160);
+/// How long Try it shows the shelf.
+const PREVIEW: Duration = Duration::from_millis(2500);
 
 /// What the shelf's window draws.
 #[derive(Debug, Clone, PartialEq)]
@@ -74,6 +78,19 @@ impl Content {
     }
 }
 
+/// Lists the screens.
+pub type ScreensFn = Rc<dyn Fn(&App) -> Vec<Screen>>;
+
+/// What the settings page needs of the platform. Registered only where the shelf comes out.
+pub struct Desk {
+    /// The screens as they are now.
+    pub screens: ScreensFn,
+    /// Shows the shelf at its place for a moment.
+    pub try_it: Rc<dyn Fn(&mut App)>,
+}
+
+impl gpui::Global for Desk {}
+
 /// What the platform layer hears from the view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Event {
@@ -86,6 +103,10 @@ pub struct ShelfView {
     shelf: Entity<Shelf>,
     /// A debug scene, drawn as it is.
     scene: Option<Content>,
+    /// The scene is Try it's: it slides in and, after a moment, out.
+    preview: bool,
+    /// The preview is on its way out.
+    going: bool,
     /// The last thing drawn, which also slides out.
     shown: Option<Content>,
     /// Where the window stands, in logical screen coordinates.
@@ -118,6 +139,8 @@ impl ShelfView {
             shown: Content::of(shelf.read(cx), cx),
             shelf,
             scene: None,
+            preview: false,
+            going: false,
             origin: None,
             taken: false,
             dropped: false,
@@ -132,6 +155,43 @@ impl ShelfView {
     /// The window now stands at `origin` (logical screen coordinates).
     pub fn placed(&mut self, origin: Point<Pixels>) {
         self.origin = Some(origin);
+    }
+
+    /// The shelf as it first comes out, with nothing held over it, for a moment: it takes no drop.
+    pub fn preview(
+        layout: Layout,
+        default: Preset,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let header = Header {
+            link: String::new(),
+            links: 1,
+            default,
+            info: Info::NotRead,
+            have: None,
+            in_list: false,
+            list_videos: None,
+        };
+        let mut view = Self::new(window, cx);
+        view.scene = Some(Content::Held {
+            layout,
+            header,
+            rows: Vec::new(),
+            target: Target::Default,
+        });
+        view.preview = true;
+        view.leaving = Some(cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(PREVIEW).await;
+            this.update(cx, |this, cx| {
+                this.going = true;
+                cx.notify();
+            })
+            .ok();
+            cx.background_executor().timer(SLIDE).await;
+            cx.update(|window, _| window.remove_window()).ok();
+        }));
+        view
     }
 
     fn changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -172,6 +232,10 @@ impl ShelfView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // a made-up state takes nothing
+        if self.scene.is_some() {
+            return;
+        }
         if !self.taken {
             self.taken = true;
             let urls = links();
@@ -191,6 +255,9 @@ impl ShelfView {
 
     fn drop_here(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.taken = false;
+        if self.scene.is_some() {
+            return;
+        }
         let Some(at) = self.screen(window.mouse_position(), cx) else {
             return;
         };
@@ -226,10 +293,12 @@ impl ShelfView {
     }
 }
 
-/// `Best mp4`, `1080p mp4`, `mp3`: what a preset downloads, in words.
+/// `Best video`, `1080p`, `mp3`: what a preset downloads, in words. No file type for a video: its
+/// codecs decide between mp4 and mkv.
 fn format_name(preset: Preset) -> SharedString {
     match preset {
-        Preset::Video(_) => format!("{} mp4", quality(preset)).into(),
+        Preset::Video(VideoQuality::Best) => t!("dl-shelf-best-video"),
+        Preset::Audio(AudioFormat::Best) => t!("dl-shelf-best-audio"),
         _ => quality(preset),
     }
 }
@@ -422,7 +491,10 @@ fn held_header(layout: &Layout, header: &Header, hot: bool, cx: &App) -> Vec<Any
             None => t!("dl-shelf-default", format = format.as_ref()),
         };
         lines.push(small(&theme, second).into_any_element());
-        lines.push(link_line(&header.link, &theme));
+        // Try it has no link to name
+        if !header.link.is_empty() {
+            lines.push(link_line(&header.link, &theme));
+        }
     }
     let name = t!("dl-shelf-drop-for", format = format.as_ref());
     let mut parts = vec![
@@ -474,18 +546,9 @@ fn choices(layout: &Layout, rows: &[Row], hot: Target, cx: &App) -> Vec<AnyEleme
         let button = cell.size.width < layout.shelf.size.width - px(2.);
         let (name, sub, side): (SharedString, Option<SharedString>, Option<String>) = match choice {
             Choice::Preset(wanted) => {
-                let ext = matches!(wanted, Preset::Video(_)).then_some("mp4");
                 let default = row.is_default.then(|| t!("dl-shelf-is-default"));
-                let sub = [ext.map(Into::into), default]
-                    .into_iter()
-                    .flatten()
-                    .collect::<Vec<SharedString>>()
-                    .join("   ");
-                (
-                    quality(*wanted),
-                    Some(sub.into()),
-                    row.size.map(|n| format::bytes(n as i64)),
-                )
+                let size = row.size.map(|n| format::bytes(n as i64));
+                (quality(*wanted), default, size)
             }
             Choice::WholeList => (
                 t!("dl-shelf-list"),
@@ -780,7 +843,10 @@ impl Render for ShelfView {
                     });
                 },
             ));
-        let out = self.leaving.is_some();
+        let out = match self.preview {
+            true => self.going,
+            false => self.leaving.is_some(),
+        };
         let Some(content) = self.scene.clone().or_else(|| self.shown.clone()) else {
             return root;
         };
@@ -846,7 +912,7 @@ impl Render for ShelfView {
             Edge::Bottom => point(px(0.), window_size.height - shelf.top()),
         };
         let body = div().absolute().size_full().children(parts);
-        if cx.reduce_motion() || self.scene.is_some() {
+        if cx.reduce_motion() || (self.scene.is_some() && !self.preview) {
             return root.child(body);
         }
         root.child(body.with_animation(

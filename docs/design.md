@@ -116,11 +116,11 @@ maple `motion` presets only. Result card unfold 160 ms ease-out (`Unfold`); ledg
 +------------------------------------------+
 | [picture]  Small tools, a talk           |  header 78: what a drop takes by default
 |            Evening Talks   24:10         |
-|            Drop here for 1080p mp4       |
+|            Drop here for 1080p           |
 |------------------------------------------|
 | Video                                    |
-| Best      mp4                     2.1 GB |  rows 32 (or buttons 44, one line a block)
-| 1080p     mp4  Default          414.8 MB |
+| Best                              2.1 GB |  rows 32 (or buttons 44, one line a block)
+| 1080p     Default               414.8 MB |
 |------------------------------------------|
 | Audio                                    |
 | mp3                              33.4 MB |
@@ -294,6 +294,7 @@ Pages and contents:
 - Tools: below.
 - Appearance: theme (System, Dark, Light, maple themes), compact mode, font size.
 - About: version, What's new, licenses, yt-dlp and tool versions, links.
+- Drop shelf (next to Browser, Windows only, since the shelf comes out nowhere else yet): the switch; a 168 high map of the screens at their true places, numbered left to right with the main one named, the place as an ink block with a square on each free corner; "Try it", which shows the shelf there for 2.5 s; "Choices" (Rows, Buttons) and "After dropping" (Confirm with Undo, Leave at once, Stay with a list) as chips. All but the switch is faded and inert while it is off. The block drags, also onto another screen, snaps within 6 map pixels of the work area's edges, is at least 80 x 80, and is written when it is let go. It is a Tab stop: arrows move it (at an edge, on to the screen beyond), Shift and arrows resize it. A saved screen that is not connected is said in a line under the map and kept until the block moves.
 
 Tools page:
 ```
