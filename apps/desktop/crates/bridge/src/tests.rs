@@ -541,29 +541,25 @@ async fn add_and_check_are_rate_limited() {
 
 #[tokio::test]
 async fn port_falls_back_and_is_loopback() {
-    // hold p and p+1; p+1 is let go only right before `start`. Parallel tests get ports in sequence
-    // (Windows), so a p+1 that is merely checked free is taken by another test before the bind
-    let (p, held, next) = (0..50)
+    let dir = tempfile::tempdir().unwrap();
+    // hold p and p+1, let p+1 go and start. A parallel test can be faster at p+1: then the next two
+    let (p, held, b) = (0..50)
         .find_map(|_| {
             let p = free_port();
             let held = TcpListener::bind(("127.0.0.1", p)).ok()?;
             let next = TcpListener::bind(("127.0.0.1", p.checked_add(1)?)).ok()?;
-            Some((p, held, next))
+            let config = Config {
+                data_dir: dir.path().into(),
+                ports: p..=p + 1,
+                allowed_chrome_ids: IDS,
+                app_version: "1".into(),
+                label: "t".into(),
+            };
+            drop(next);
+            let b = start(config, Arc::new(Fake::default())).ok()?;
+            Some((p, held, b))
         })
-        .expect("two adjacent free ports");
-    let dir = tempfile::tempdir().unwrap();
-    drop(next);
-    let b = start(
-        Config {
-            data_dir: dir.path().into(),
-            ports: p..=p + 1,
-            allowed_chrome_ids: IDS,
-            app_version: "1".into(),
-            label: "t".into(),
-        },
-        Arc::new(Fake::default()),
-    )
-    .unwrap();
+        .expect("a bridge on the second port");
     assert_eq!(b.port(), p + 1);
     drop(held);
     let none = start(
