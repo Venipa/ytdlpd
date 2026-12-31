@@ -8329,6 +8329,7 @@ dependencies = [
  "ksni",
  "log",
  "notify-rust",
+ "raw-window-handle",
  "reqwest",
  "router",
  "rustls",

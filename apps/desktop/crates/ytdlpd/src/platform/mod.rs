@@ -8,6 +8,8 @@
 pub mod clipboard;
 pub mod notify;
 pub mod register;
+#[cfg(windows)]
+pub mod shelf;
 pub mod stats;
 mod tray;
 
@@ -21,7 +23,7 @@ use cli::single::{self, Instance};
 use cli::wire::Request;
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
-use gpui::{App, Global, Task, Window};
+use gpui::{AnyWindowHandle, App, Global, Task, Window};
 
 /// Something the platform layer wants the app to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -170,9 +172,16 @@ pub fn emit(event: Event, cx: &App) {
     }
 }
 
+/// The first window whose view is `V`: the drop shelf's window never counts as the app's.
+pub fn window_of<V: 'static>(cx: &App) -> Option<AnyWindowHandle> {
+    cx.windows()
+        .into_iter()
+        .find(|w| w.downcast::<V>().is_some())
+}
+
 /// Raise the existing window or open one.
 fn show(hooks: &Hooks, cx: &mut App) {
-    match cx.windows().first().copied() {
+    match window_of::<views::Root>(cx) {
         Some(w) => {
             w.update(cx, |_, window, _| window.activate_window()).ok();
         }
@@ -220,5 +229,42 @@ pub fn attach_window(window: &mut Window, cx: &mut App) {
     });
     if let Some(p) = cx.try_global::<Installed>() {
         p.keep.borrow_mut().push(Box::new(watch));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{Empty, TestAppContext};
+
+    struct Main;
+    struct Other;
+    impl gpui::Render for Main {
+        fn render(
+            &mut self,
+            _: &mut Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            Empty
+        }
+    }
+    impl gpui::Render for Other {
+        fn render(
+            &mut self,
+            _: &mut Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            Empty
+        }
+    }
+
+    #[gpui::test]
+    fn another_window_is_not_the_main_one(cx: &mut TestAppContext) {
+        let other = cx.add_window(|_, _| Other);
+        assert!(cx.update(|cx| window_of::<Main>(cx)).is_none());
+        let main = cx.add_window(|_, _| Main);
+        let found = cx.update(|cx| window_of::<Main>(cx)).unwrap();
+        assert_eq!(found.window_id(), main.window_id());
+        assert_ne!(found.window_id(), other.window_id());
     }
 }

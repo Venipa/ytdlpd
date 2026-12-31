@@ -49,6 +49,10 @@ pub fn overrides_of(s: &Settings, theme: Option<&str>) -> ThemeOverrides {
 pub fn apply_look(look: Look, overrides: &ThemeOverrides, cx: &mut App) {
     Theme::set(look, overrides, cx);
     for handle in cx.windows() {
+        // the drop shelf stays see-through: a blurred backdrop would show where it stands
+        if handle.downcast::<crate::shelf::ShelfView>().is_some() {
+            continue;
+        }
         // a window busy rendering is skipped, the Settings page applies it on its next frame
         handle
             .update(cx, |_, window, cx| apply_window(window, cx))

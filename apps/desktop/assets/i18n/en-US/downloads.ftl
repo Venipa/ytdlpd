@@ -253,3 +253,5 @@ dl-shelf-show = Show it in the folder
 dl-shelf-links = { $count } links
 dl-shelf-leaving = Goes away by itself in 3 seconds
 dl-shelf-close = Close
+dl-shelf-name = Drop shelf
+dl-shelf-progress = Downloading { $percent }%

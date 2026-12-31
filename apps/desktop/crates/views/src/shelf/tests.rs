@@ -1,0 +1,365 @@
+//! The shelf's real window, driven by the drag events a platform sends.
+use std::cell::Cell;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+
+use domain::{DownloadStatus, ShelfAfter, ShelfChoices};
+use gpui::{
+    Entity, ExternalLinks, ExternalPaths, FileDropEvent, Pixels, Point, TestAppContext,
+    VisualTestContext, point, px,
+};
+use state::shelf::{CONFIRM, Choice, Layout, Phase, STEP, Target};
+use state::{AppState, FakeBackend, FakeTools, InitArgs};
+
+use super::{Event, SLIDE, ShelfView, format_name};
+
+const LINK: &str = "https://a.example/watch?v=1";
+
+struct Rig {
+    app: AppState,
+    refused: Rc<Cell<bool>>,
+    _dir: tempfile::TempDir,
+}
+
+fn rig(cx: &mut TestAppContext) -> Rig {
+    cx.executor().allow_parking();
+    let dir = tempfile::tempdir().unwrap();
+    let app = cx.update(|cx| {
+        let settings = Default::default();
+        ui::Theme::init(
+            crate::look_of(&settings, None),
+            &crate::overrides_of(&settings, None),
+            cx,
+        );
+        let args = InitArgs {
+            data_dir: Some(dir.path().to_path_buf()),
+            backend: Some(Arc::new(FakeBackend::manual())),
+            tools: Some(Arc::new(FakeTools::new(None, false))),
+            ..Default::default()
+        };
+        state::init(args, cx).unwrap()
+    });
+    for _ in 0..600 {
+        cx.run_until_parked();
+        if cx.update(|cx| app.downloads.read(cx).loaded()) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    Rig {
+        app,
+        refused: Default::default(),
+        _dir: dir,
+    }
+}
+
+impl Rig {
+    /// A shelf window as the platform layer opens it.
+    fn open<'a>(
+        &self,
+        cx: &'a mut TestAppContext,
+    ) -> (Entity<ShelfView>, &'a mut VisualTestContext) {
+        self.app.shelf.update(cx, |s, _| {
+            s.set_screen(gpui::bounds(
+                point(px(0.), px(0.)),
+                gpui::size(px(1920.), px(1040.)),
+            ))
+        });
+        let (view, cx) = cx.add_window_view(ShelfView::new);
+        let refused = self.refused.clone();
+        cx.update(|_, cx| {
+            cx.subscribe(&view, move |_, event, _| {
+                refused.set(*event == Event::Refused)
+            })
+            .detach()
+        });
+        cx.run_until_parked();
+        (view, cx)
+    }
+
+    fn layout(&self, cx: &mut VisualTestContext) -> Layout {
+        cx.update(|_, cx| self.app.shelf.read(cx).layout(cx).unwrap())
+    }
+
+    fn target(&self, cx: &mut VisualTestContext) -> Target {
+        cx.update(|_, cx| self.app.shelf.read(cx).target(cx))
+    }
+
+    fn phase(&self, cx: &mut TestAppContext) -> Phase {
+        cx.update(|cx| self.app.shelf.read(cx).phase())
+    }
+
+    fn rows(&self, cx: &mut TestAppContext) -> Vec<(String, DownloadStatus)> {
+        for _ in 0..50 {
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        cx.update(|cx| {
+            let rows = self.app.downloads.read(cx).rows();
+            rows.iter()
+                .map(|r| (r.format_label.clone().unwrap_or_default(), r.status))
+                .collect()
+        })
+    }
+
+    fn settings(&self, cx: &mut TestAppContext, change: impl FnOnce(&mut domain::ShelfSettings)) {
+        self.app
+            .settings
+            .update(cx, |s, cx| s.update(|s| change(&mut s.shelf), cx));
+    }
+}
+
+fn enter(cx: &mut VisualTestContext, at: Point<Pixels>, text: &str) {
+    let links = ExternalLinks::new(Some(text.into()), None, None).unwrap();
+    cx.simulate_event(FileDropEvent::EnteredLinks {
+        position: at,
+        links,
+    });
+}
+
+fn over(cx: &mut VisualTestContext, at: Point<Pixels>) {
+    cx.simulate_event(FileDropEvent::Pending { position: at });
+}
+
+fn drop_at(cx: &mut VisualTestContext, at: Point<Pixels>) {
+    cx.simulate_event(FileDropEvent::Submit { position: at });
+}
+
+fn wait(cx: &mut VisualTestContext, time: Duration) {
+    cx.executor().advance_clock(time + Duration::from_millis(1));
+    cx.run_until_parked();
+}
+
+fn closed(cx: &mut TestAppContext) -> bool {
+    cx.update(|cx| cx.windows().is_empty())
+}
+
+#[gpui::test]
+fn a_drop_at_once_and_during_the_slide_takes_the_default(cx: &mut TestAppContext) {
+    for held in [Duration::ZERO, Duration::from_millis(80)] {
+        let rig = rig(cx);
+        {
+            let (_, cx) = rig.open(cx);
+            enter(cx, point(px(5.), px(5.)), LINK);
+            cx.executor().advance_clock(held);
+            over(cx, point(px(6.), px(6.)));
+            drop_at(cx, point(px(6.), px(6.)));
+        }
+        assert_eq!(rig.rows(cx).len(), 1, "after {held:?}");
+        assert_eq!(rig.phase(cx), Phase::Confirm);
+        cx.update(|cx| {
+            for window in cx.windows() {
+                window
+                    .update(cx, |_, window, _| window.remove_window())
+                    .ok();
+            }
+        });
+    }
+}
+
+#[gpui::test]
+fn every_choice_is_drawn_where_it_is_hit_and_the_drop_takes_it(cx: &mut TestAppContext) {
+    for style in [ShelfChoices::Rows, ShelfChoices::Buttons] {
+        let rig = rig(cx);
+        // bounds are compared at rest, not on the way in
+        cx.update(|cx| cx.set_reduce_motion(true));
+        rig.settings(cx, |s| s.choices = style);
+        let mut choice = 0;
+        loop {
+            let link = format!("https://a.example/watch?v={choice}");
+            let (wanted, label, count);
+            {
+                let (_, cx) = rig.open(cx);
+                enter(cx, point(px(5.), px(5.)), &link);
+                wait(cx, STEP);
+                let layout = rig.layout(cx);
+                count = layout.cells.len();
+                let (hit, cell) = layout.cells[choice];
+                wanted = hit;
+                let drawn = cx
+                    .debug_bounds(Box::leak(format!("shelf-choice-{choice}").into_boxed_str()))
+                    .expect("drawn");
+                // gpui snaps to half pixels
+                for (a, b) in [
+                    (drawn.left(), cell.left()),
+                    (drawn.top(), cell.top()),
+                    (drawn.right(), cell.right()),
+                    (drawn.bottom(), cell.bottom()),
+                ] {
+                    assert!(
+                        (a - b).abs() < px(1.),
+                        "{style:?} {hit:?}: {drawn:?} {cell:?}"
+                    );
+                }
+                // off first, so the resting rule lets it count
+                over(cx, point(px(60.), px(60.)));
+                over(cx, cell.center());
+                assert_eq!(rig.target(cx), Target::Choice(hit), "highlight");
+                let preset = cx.update(|_, cx| {
+                    let rows = rig.app.shelf.read(cx).rows(cx);
+                    rows.iter().find(|r| r.choice == hit).unwrap().preset
+                });
+                label = preset.map(crate::format::preset_label);
+                drop_at(cx, cell.center());
+            }
+            let rows = rig.rows(cx);
+            assert_eq!(rows.len(), choice + 1, "{wanted:?}");
+            // newest first
+            let (format, status) = &rows[0];
+            match wanted {
+                Choice::Later => assert_eq!(*status, DownloadStatus::Paused),
+                _ => assert_eq!(Some(format.clone()), label, "{wanted:?}"),
+            }
+            cx.update(|cx| {
+                for window in cx.windows() {
+                    window
+                        .update(cx, |_, window, _| window.remove_window())
+                        .ok();
+                }
+                rig.app.shelf.update(cx, |s, cx| s.close(cx));
+            });
+            choice += 1;
+            if choice == count {
+                break;
+            }
+        }
+    }
+}
+
+#[gpui::test]
+fn a_gap_between_buttons_belongs_to_a_button(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    rig.settings(cx, |s| s.choices = ShelfChoices::Buttons);
+    let (_, cx) = rig.open(cx);
+    enter(cx, point(px(5.), px(5.)), LINK);
+    wait(cx, STEP);
+    let layout = rig.layout(cx);
+    let (first, second) = (layout.cells[0], layout.cells[1]);
+    assert!(second.1.left() > first.1.right(), "there is a gap");
+    over(cx, point(px(60.), px(60.)));
+    let gap = point(first.1.right() + px(1.), first.1.center().y);
+    over(cx, gap);
+    assert_eq!(rig.target(cx), Target::Choice(first.0));
+}
+
+#[gpui::test]
+fn positions_count_from_where_the_window_stands(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let (view, cx) = rig.open(cx);
+    enter(cx, point(px(5.), px(5.)), LINK);
+    wait(cx, STEP);
+    let layout = rig.layout(cx);
+    let (choice, cell) = layout.cells[2];
+    // the window has not been moved yet: it still stands 40 px lower
+    let lower = point(px(0.), px(40.));
+    view.update(cx, |v, _| v.placed(layout.window.origin + lower));
+    over(cx, point(px(60.), px(60.)));
+    over(cx, cell.center() - lower);
+    assert_eq!(rig.target(cx), Target::Choice(choice));
+}
+
+#[gpui::test]
+fn a_drag_without_links_closes_the_window_at_once(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    {
+        let (_, cx) = rig.open(cx);
+        enter(cx, point(px(5.), px(5.)), "just some words");
+    }
+    assert!(closed(cx), "window");
+    assert!(rig.refused.get(), "event");
+
+    rig.refused.set(false);
+    {
+        let (_, cx) = rig.open(cx);
+        cx.simulate_event(FileDropEvent::Entered {
+            position: point(px(5.), px(5.)),
+            paths: ExternalPaths(vec![std::path::PathBuf::from("picture.png")].into()),
+        });
+    }
+    assert!(rig.refused.get() && closed(cx));
+}
+
+#[gpui::test]
+fn a_link_pulled_out_slides_back_and_the_window_goes(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let (_, cx) = rig.open(cx);
+    enter(cx, point(px(5.), px(5.)), LINK);
+    cx.simulate_event(FileDropEvent::Exited);
+    wait(cx, STEP);
+    assert_eq!(
+        cx.update(|_, cx| rig.app.shelf.read(cx).phase()),
+        Phase::Hidden
+    );
+    assert_eq!(cx.update(|_, cx| cx.windows().len()), 1, "still sliding");
+    cx.executor()
+        .advance_clock(SLIDE + Duration::from_millis(1));
+    cx.run_until_parked();
+    assert!(closed(&mut cx.cx));
+}
+
+#[gpui::test]
+fn after_a_drop_the_window_goes_as_the_setting_says(cx: &mut TestAppContext) {
+    // leave: at once
+    let rig_leave = rig(cx);
+    rig_leave.settings(cx, |s| s.after = ShelfAfter::Leave);
+    {
+        let (_, cx) = rig_leave.open(cx);
+        enter(cx, point(px(5.), px(5.)), LINK);
+        drop_at(cx, point(px(5.), px(5.)));
+    }
+    assert!(closed(cx));
+
+    // confirm: stands 3 s, then slides back
+    let rig = rig(cx);
+    let (_, cx) = rig.open(cx);
+    enter(cx, point(px(5.), px(5.)), LINK);
+    drop_at(cx, point(px(5.), px(5.)));
+    cx.run_until_parked();
+    assert_eq!(cx.update(|_, cx| cx.windows().len()), 1);
+    // the pointer still rests where it dropped: that is not a hover
+    cx.simulate_mouse_move(point(px(5.), px(5.)), None, Default::default());
+    wait(cx, CONFIRM);
+    wait(cx, SLIDE);
+    assert!(closed(&mut cx.cx));
+}
+
+#[gpui::test]
+fn a_pointer_that_moves_on_the_card_holds_it(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let (_, cx) = rig.open(cx);
+    enter(cx, point(px(5.), px(5.)), LINK);
+    drop_at(cx, point(px(5.), px(5.)));
+    cx.run_until_parked();
+    cx.simulate_mouse_move(point(px(100.), px(30.)), None, Default::default());
+    wait(cx, CONFIRM);
+    wait(cx, SLIDE);
+    assert_eq!(cx.update(|_, cx| cx.windows().len()), 1);
+}
+
+#[gpui::test]
+fn every_scene_has_a_row_for_every_cell(_: &mut TestAppContext) {
+    for name in [
+        "offer",
+        "reading",
+        "rows",
+        "rows-hot",
+        "buttons",
+        "rows-bottom",
+        "dimmed",
+        "list",
+        "have",
+        "links",
+        "failed",
+        "confirm",
+        "stay",
+    ] {
+        let content = ShelfView::scene_content(&format!("shelf-{name}")).expect(name);
+        if let super::Content::Held { layout, rows, .. } = &content {
+            assert_eq!(layout.cells.len(), rows.len(), "{name}");
+        }
+    }
+    assert!(ShelfView::scene_content("shelf-nothing").is_none());
+    let p = domain::Preset::Video(domain::VideoQuality::P1080);
+    assert_eq!(format_name(p).as_ref(), "1080p mp4");
+}

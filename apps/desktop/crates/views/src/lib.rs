@@ -12,6 +12,7 @@ mod root;
 mod rows;
 mod screens;
 pub mod setup;
+pub mod shelf;
 mod ticks;
 mod toasts;
 mod update_line;

@@ -200,8 +200,15 @@ fn main() -> ExitCode {
             // gpui quits with the last window on Windows and Linux; the app decides that itself
             // below, so close-to-tray can keep it running
             cx.set_quit_mode(gpui::QuitMode::Explicit);
-            cx.on_window_closed(|cx, _| {
-                if cx.windows().is_empty() && !platform::keeps_running(cx) {
+            cx.on_window_closed(|cx, closed| {
+                // the drop shelf comes and goes on its own and keeps nothing running
+                #[cfg(windows)]
+                if platform::shelf::closed_one_of_ours(closed, cx) {
+                    return;
+                }
+                #[cfg(not(windows))]
+                let _ = closed;
+                if platform::window_of::<Root>(cx).is_none() && !platform::keeps_running(cx) {
                     cx.quit();
                 }
             })
@@ -236,12 +243,24 @@ fn main() -> ExitCode {
             // release builds with the real data dir register the ytdlpd:// scheme
             let register = !cfg!(debug_assertions) && args.data_dir.is_none();
             let open = platform.install(hooks, register, cx);
+            #[cfg(windows)]
+            platform::shelf::install(cx);
             // the settings were read before the tray existed: apply close-to-tray now too
             platform::set_close_to_tray(settings.read(cx).get().close_to_tray, cx);
-            if open {
+            // a shelf scene is photographed alone
+            #[cfg(windows)]
+            let alone = args
+                .screen
+                .as_deref()
+                .is_some_and(|name| platform::shelf::open_scene(name, cx));
+            #[cfg(not(windows))]
+            let alone = false;
+            if open && !alone {
                 open_window(args.screen, size, frame_stats, cx);
             }
-            cx.activate(true);
+            if !alone {
+                cx.activate(true);
+            }
             log::info!("ytdlpd: ready");
         });
     log::info!("ytdlpd: stopped");

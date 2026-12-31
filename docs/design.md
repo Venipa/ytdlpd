@@ -111,6 +111,30 @@ maple `motion` presets only. Result card unfold 160 ms ease-out (`Unfold`); ledg
 - Short window: the pages scroll (house `Scroller`, its bar in the sidebar's margin) and the foot, the update line above the tools block, keeps its full height at the bottom. A page opened from elsewhere is scrolled into view.
 - Ctrl+1..3 open Downloads, Logs, Settings; the sidebar is a `Navigation` landmark ("Pages"), the Settings pages a `Group`.
 
+### Drop shelf (a window of its own, from a corner of the screen)
+```
++------------------------------------------+
+| [picture]  Small tools, a talk           |  header 78: what a drop takes by default
+|            Evening Talks   24:10         |
+|            Drop here for 1080p mp4       |
+|------------------------------------------|
+| Video                                    |
+| Best      mp4                     2.1 GB |  rows 32 (or buttons 44, one line a block)
+| 1080p     mp4  Default          414.8 MB |
+|------------------------------------------|
+| Audio                                    |
+| mp3                              33.4 MB |
+|------------------------------------------|
+| Decide later                             |
++------------------------------------------+
+```
+- 360 wide, drawer fill, 1px edge, radius 2; blocks divided by hairlines. The header stands at the edge the shelf comes from: below the rows for a place in the lower half.
+- Slides out of that edge in 160 ms ease out and back in; still with reduced motion. A drop counts from the first frame.
+- The block a drop would take has the quiet ink fill and a 1px ink line. Labels, lines, paddings and gaps belong to the nearest choice; no dead spots. A choice counts only after the pointer moved 8 px since the rows came.
+- Header by state: download icon with "Drop to download"; "Reading the page" with the amber travelling line; picture and title; "12 links"; the reason in the danger colour with all rows at 45%. A quality the video lacks is at 45% too.
+- After the drop: a card with the amber percent, its line and "Undo" for 3 s (a pointer that moves on it holds it); or nothing; or a list of call number, title and state with "Close".
+- It never takes the keyboard focus.
+
 ### What's new (sheet, after an update)
 ```
 | sidebar | list rows stay visible and usable                              |

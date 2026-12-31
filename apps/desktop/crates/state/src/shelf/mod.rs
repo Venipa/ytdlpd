@@ -126,7 +126,7 @@ pub struct Done {
     pub count: usize,
     /// Put aside: paused rows.
     pub later: bool,
-    /// Percent over all of them, `None` until one is stored.
+    /// Share of one over all of them, `None` until one is stored.
     pub progress: Option<f64>,
 }
 

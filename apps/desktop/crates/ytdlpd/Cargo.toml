@@ -43,9 +43,20 @@ ksni.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 install.workspace = true
-windows-sys = { workspace = true, features = ["Win32_Security"] }
+raw-window-handle.workspace = true
+windows-sys = { workspace = true, features = [
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_UI_Accessibility",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 [dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
 
 [build-dependencies]
