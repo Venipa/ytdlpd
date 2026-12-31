@@ -17,6 +17,7 @@ serde_json.workspace = true
 storage.workspace = true
 tokio.workspace = true
 tools.workspace = true
+url.workspace = true
 reqwest.workspace = true
 rustls.workspace = true
 serde.workspace = true

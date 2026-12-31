@@ -25,6 +25,7 @@ use tokio::sync::{Semaphore, broadcast};
 
 pub use private::write_private;
 pub use seal::Secret;
+pub use server::clean_url;
 pub use wire::{AddReq, AddState, Added, Checked, Kind, PROTO, PresetInfo, WireError};
 
 /// How long a pairing code lives.

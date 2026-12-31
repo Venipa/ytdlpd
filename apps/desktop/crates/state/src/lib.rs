@@ -15,6 +15,7 @@ mod probes;
 mod realtools;
 pub mod scheduler;
 mod settings;
+pub mod shelf;
 mod store;
 mod toast;
 mod tools;
@@ -142,6 +143,8 @@ pub struct AppState {
     pub logs: Entity<Logs>,
     pub toasts: Entity<Toasts>,
     pub intake: Entity<Intake>,
+    /// The drop shelf's state; its window is the views'.
+    pub shelf: Entity<shelf::Shelf>,
     pub updates: Entity<Updates>,
     pub fixes: Entity<Fixes>,
     /// Checks of the custom argument lines.
@@ -223,6 +226,19 @@ impl AppState {
             s.default_fix,
         );
         spec
+    }
+
+    /// How a link's preview is read: the settings' cookies and proxy, a flat playlist, and the
+    /// same JavaScript runtime downloads get.
+    pub fn probe_opts(&self, cx: &App) -> domain::ProbeOpts {
+        let settings = self.settings.read(cx).get();
+        domain::ProbeOpts {
+            timeout_s: None,
+            flat_playlist: true,
+            cookies: Some(settings.cookies.clone()),
+            proxy: settings.proxy.clone(),
+            js_runtime: self.js_runtime(cx),
+        }
     }
 
     /// Pauses running jobs, saves settings and closes the database; resolves when it is safe to exit.
@@ -553,6 +569,8 @@ pub fn init(args: InitArgs, cx: &mut App) -> Result<AppState> {
         cx.new(|cx| Fixes::new(io, store, tools, settings, downloads, cx))
     };
 
+    let shelf = cx.new(|cx| shelf::Shelf::new(&probes, &downloads, cx));
+
     let state = AppState {
         io,
         paths,
@@ -564,6 +582,7 @@ pub fn init(args: InitArgs, cx: &mut App) -> Result<AppState> {
         logs,
         toasts,
         intake,
+        shelf,
         updates,
         fixes,
         args,

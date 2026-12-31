@@ -3,6 +3,7 @@
 ### New
 
 - On macOS and Linux, an update now shows the same small window as on Windows, and says so when it could not be installed.
+- Drag a link, or marked text with links in it, from the browser onto the window to add it.
 
 ### Fixed
 

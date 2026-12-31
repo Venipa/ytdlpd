@@ -113,6 +113,103 @@ pub enum UpdateMode {
     Manual,
 }
 
+/// How the drop shelf offers its choices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ShelfChoices {
+    /// One full-width row for each choice.
+    #[default]
+    Rows,
+    /// A line of buttons for video and one for audio.
+    Buttons,
+}
+
+/// What the shelf does after a drop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ShelfAfter {
+    /// A card with progress and Undo for a moment.
+    #[default]
+    Confirm,
+    /// Gone at once.
+    Leave,
+    /// A list of what came through, until all of it has ended.
+    Stay,
+}
+
+/// Where the shelf comes from, in fractions of the screen's work area.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ShelfPlace {
+    /// The screen's id; `None` or one that is gone means the main screen.
+    pub screen: Option<String>,
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+impl Default for ShelfPlace {
+    /// Top right, about 230 x 150 on a 1920 x 1040 work area.
+    fn default() -> Self {
+        Self {
+            screen: None,
+            x: 0.88,
+            y: 0.0,
+            w: 0.12,
+            h: 0.145,
+        }
+    }
+}
+
+/// What a copied link shows first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CopiedShow {
+    #[default]
+    Tab,
+    Shelf,
+}
+
+/// How often a link has to be copied.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CopiedTrigger {
+    #[default]
+    Once,
+    Twice,
+}
+
+/// The shelf for a copied link.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CopiedSettings {
+    pub on: bool,
+    pub show: CopiedShow,
+    pub trigger: CopiedTrigger,
+}
+
+/// The drop shelf.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ShelfSettings {
+    pub on: bool,
+    pub place: ShelfPlace,
+    pub choices: ShelfChoices,
+    pub after: ShelfAfter,
+    pub copied: CopiedSettings,
+}
+impl Default for ShelfSettings {
+    fn default() -> Self {
+        Self {
+            on: true,
+            place: Default::default(),
+            choices: Default::default(),
+            after: Default::default(),
+            copied: Default::default(),
+        }
+    }
+}
+
 /// Remembered window geometry.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WindowState {
@@ -192,6 +289,7 @@ pub struct Settings {
     pub browser_extension: bool,
     pub start_minimized: bool,
     pub window: Option<WindowState>,
+    pub shelf: ShelfSettings,
     pub detail_panel_width: f32,
     pub update_channel: UpdateChannel,
     pub update_mode: UpdateMode,
@@ -251,6 +349,7 @@ impl Default for Settings {
             browser_extension: false,
             start_minimized: false,
             window: None,
+            shelf: Default::default(),
             detail_panel_width: 360.0,
             update_channel: UpdateChannel::Stable,
             update_mode: UpdateMode::Automatic,
@@ -351,5 +450,40 @@ mod tests {
         );
         assert_eq!(Settings::load(&dir.join("missing.json"), &s).settings, d);
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_settings_file_without_the_shelf_loads() {
+        let s: Settings = serde_json::from_str(r#"{"theme":"x"}"#).unwrap();
+        assert!(s.shelf.on);
+        assert_eq!(
+            (s.shelf.choices, s.shelf.after),
+            (ShelfChoices::Rows, ShelfAfter::Confirm)
+        );
+        let s: Settings = serde_json::from_str(
+            r#"{"shelf":{"after":"stay","choices":"buttons","place":{"x":0.5}}}"#,
+        )
+        .unwrap();
+        assert!(s.shelf.on);
+        assert_eq!(
+            (s.shelf.after, s.shelf.choices),
+            (ShelfAfter::Stay, ShelfChoices::Buttons)
+        );
+        assert_eq!((s.shelf.place.x, s.shelf.place.w), (0.5, 0.12));
+        let copied = Settings::default().shelf.copied;
+        assert_eq!(
+            (copied.on, copied.show, copied.trigger),
+            (false, CopiedShow::Tab, CopiedTrigger::Once)
+        );
+        let s: Settings =
+            serde_json::from_str(r#"{"shelf":{"copied":{"trigger":"twice"}}}"#).unwrap();
+        assert_eq!(
+            (
+                s.shelf.copied.on,
+                s.shelf.copied.show,
+                s.shelf.copied.trigger
+            ),
+            (false, CopiedShow::Tab, CopiedTrigger::Twice)
+        );
     }
 }

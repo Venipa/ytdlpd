@@ -357,6 +357,29 @@ impl Downloads {
         once: Option<Arc<str>>,
         cx: &mut Context<Self>,
     ) -> Task<Result<DownloadId>> {
+        self.store_row(spec, probe, format_label, once, false, cx)
+    }
+
+    /// [`Self::enqueue`] for a link put aside: the row is stored paused and nothing starts.
+    pub fn enqueue_later(
+        &mut self,
+        spec: JobSpec,
+        probe: Option<&ProbeResult>,
+        format_label: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<DownloadId>> {
+        self.store_row(spec, probe, format_label, None, true, cx)
+    }
+
+    fn store_row(
+        &mut self,
+        spec: JobSpec,
+        probe: Option<&ProbeResult>,
+        format_label: Option<String>,
+        once: Option<Arc<str>>,
+        later: bool,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<DownloadId>> {
         let mut new = match NewDownload::from_spec(&spec) {
             Ok(new) => new,
             Err(error) => return cx.spawn(async move |_, _| Err(error)),
@@ -379,7 +402,9 @@ impl Downloads {
             let id = read.await.inspect_err(|e| {
                 log::warn!("downloads: cannot store {}: {e:#}", new.url);
             })?;
-            this.update(cx, |this, cx| this.inserted(id, &new, spec, once, cx))?;
+            this.update(cx, |this, cx| {
+                this.inserted(id, &new, spec, once, later, cx)
+            })?;
             Ok(id)
         })
     }
@@ -390,6 +415,7 @@ impl Downloads {
         new: &NewDownload,
         spec: JobSpec,
         once: Option<Arc<str>>,
+        later: bool,
         cx: &mut Context<Self>,
     ) {
         let now = self.clock.now_ms();
@@ -417,6 +443,9 @@ impl Downloads {
         // before the pump: it starts the row at once
         if let Some(once) = once {
             self.once.insert(id, once);
+        }
+        if later {
+            self.apply(id, StateEvent::Pause, cx);
         }
         cx.notify();
         self.pump(cx);

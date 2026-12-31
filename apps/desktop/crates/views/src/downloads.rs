@@ -11,12 +11,12 @@ use std::time::{Duration, Instant};
 
 use domain::{
     Chip as StatusChip, DownloadId, DownloadStatus, DownloadSummary, EngineError, ErrorCode,
-    Filter, Preset, ProbeOpts, ProbeResult, Term, ToolState, split_urls,
+    Filter, Preset, ProbeResult, Term, ToolState, split_urls,
 };
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, Entity, ExternalPaths, FocusHandle, Focusable as _,
-    MouseButton, Pixels, Point, ScrollStrategy, SharedString, Subscription,
+    AnyElement, App, ClipboardItem, Context, Entity, ExternalLinks, ExternalPaths, FocusHandle,
+    Focusable as _, MouseButton, Pixels, Point, ScrollStrategy, SharedString, Subscription,
     UniformListScrollHandle, Window, div, px, uniform_list,
 };
 use i18n::t;
@@ -450,18 +450,6 @@ impl Downloads {
             .any(|url| matches!(probes.get(url), None | Some(ProbeState::Loading)))
     }
 
-    fn probe_opts(&self, cx: &App) -> ProbeOpts {
-        let settings = self.app.settings.read(cx).get();
-        ProbeOpts {
-            timeout_s: None,
-            flat_playlist: true,
-            cookies: Some(settings.cookies.clone()),
-            proxy: settings.proxy.clone(),
-            // the same runtime downloads get (AppState::job_spec)
-            js_runtime: self.app.js_runtime(cx),
-        }
-    }
-
     /// Reads the field: every link is probed and the card follows the results.
     pub(crate) fn begin(&mut self, cx: &mut Context<Self>) {
         // a link handed over at start (command line, deep link) arrives before detection: without
@@ -496,7 +484,7 @@ impl Downloads {
         {
             self.preset = preset;
         }
-        let opts = self.probe_opts(cx);
+        let opts = self.app.probe_opts(cx);
         for url in self.urls.clone() {
             self.app
                 .probes
@@ -1635,36 +1623,18 @@ impl Downloads {
 
     /// Links dropped on the window: the text of dropped `.txt`/`.url` files is read for links.
     fn dropped(&mut self, paths: &ExternalPaths, cx: &mut Context<Self>) {
-        use std::io::Read as _;
-        let mut urls: Vec<String> = Vec::new();
-        for path in paths.paths() {
-            let ext = path
-                .extension()
-                .map(|e| e.to_string_lossy().to_lowercase())
-                .unwrap_or_default();
-            if !["txt", "url", "list", "csv", "md"].contains(&ext.as_str()) {
-                continue;
-            }
-            let mut text = String::new();
-            // shortcut: the first MiB of a file is read, links further down are ignored
-            let read = std::fs::File::open(path)
-                .and_then(|file| file.take(1 << 20).read_to_string(&mut text));
-            if let Err(error) = read {
-                log::warn!(
-                    "downloads: cannot read dropped file {}: {error}",
-                    path.display()
-                );
-                continue;
-            }
-            for link in split_urls(&text.replace("URL=", " ")).urls {
-                if !urls.contains(&link) {
-                    urls.push(link);
-                }
-            }
-        }
+        let urls = state::shelf::file_links(paths.paths());
         match urls.is_empty() {
             true => toast(cx, Kind::Info, t!("dl-drop-none"), None),
             false => self.fill(&urls, cx),
+        }
+    }
+
+    /// A link or marked text dragged from another program; text without a link changes nothing.
+    fn dropped_links(&mut self, dragged: &ExternalLinks, cx: &mut Context<Self>) {
+        let urls = state::shelf::links(dragged);
+        if !urls.is_empty() {
+            self.fill(&urls, cx);
         }
     }
 }
@@ -1871,6 +1841,10 @@ impl Render for Downloads {
             .flex_col()
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.dropped(paths, cx)))
             .drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(theme.table_active))
+            .on_drop(
+                cx.listener(|this, links: &ExternalLinks, _, cx| this.dropped_links(links, cx)),
+            )
+            .drag_over::<ExternalLinks>(move |style, _, _, _| style.bg(theme.table_active))
             // measures the page as laid out; a new width lays the rows out again
             .child(
                 gpui::canvas(
@@ -2016,6 +1990,46 @@ mod once_tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         panic!("timed out waiting for: {what}");
+    }
+
+    #[gpui::test]
+    fn dragged_links_go_to_the_field_and_plain_text_changes_nothing(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let dir = std::env::temp_dir().join(format!("ytdlpd-views-drag-{}", std::process::id()));
+        let app = cx.update(|cx| {
+            let settings = Default::default();
+            ui::Theme::init(
+                crate::look_of(&settings, None),
+                &crate::overrides_of(&settings, None),
+                cx,
+            );
+            let args = InitArgs {
+                data_dir: Some(dir.clone()),
+                backend: Some(Arc::new(FakeBackend::manual())),
+                tools: Some(Arc::new(FakeTools::new(None, false))),
+                ..Default::default()
+            };
+            state::init(args, cx).unwrap()
+        });
+        settle(cx, "load", |cx| {
+            cx.update(|cx| app.downloads.read(cx).loaded())
+        });
+        let (view, cx) = cx.add_window_view(Downloads::new);
+        cx.run_until_parked();
+        let position = cx.update(|window, _| {
+            let size = window.viewport_size();
+            gpui::point(size.width / 2., size.height / 2.)
+        });
+        let mut drag = |text: &str| {
+            let links = gpui::ExternalLinks::new(Some(text.into()), None, None).unwrap();
+            cx.simulate_event(gpui::FileDropEvent::EnteredLinks { position, links });
+            cx.simulate_event(gpui::FileDropEvent::Submit { position });
+            cx.run_until_parked();
+            view.read_with(cx, |v, cx| v.intake.read(cx).text().to_owned())
+        };
+        assert_eq!(drag("just some words"), "");
+        assert_eq!(drag("watch https://a.com/v now"), "https://a.com/v");
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[gpui::test]

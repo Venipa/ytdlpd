@@ -228,3 +228,28 @@ dl-copied-links = { $count ->
    *[other] { $count } links copied
 }
 dl-toast-deleted-many = { $count } entries deleted
+
+# Drop shelf
+dl-shelf-drop = Drop to download
+dl-shelf-default = { $format }, your default
+dl-shelf-drop-now = Drop now for { $format }
+dl-shelf-drop-for = Drop here for { $format }
+dl-shelf-video = Video
+dl-shelf-audio = Audio
+dl-shelf-is-default = Default
+dl-shelf-later = Decide later
+dl-shelf-list = The whole list
+dl-shelf-videos = { $count ->
+    [one] 1 video
+   *[other] { $count } videos
+}
+dl-shelf-in-list = { $count ->
+    [one] Part of a list with 1 video
+   *[other] Part of a list with { $count } videos
+}
+dl-shelf-have = You have this one, { $format }
+dl-shelf-again = Drop here to download it again
+dl-shelf-show = Show it in the folder
+dl-shelf-links = { $count } links
+dl-shelf-leaving = Goes away by itself in 3 seconds
+dl-shelf-close = Close

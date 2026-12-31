@@ -75,6 +75,25 @@ impl AppState {
             .update(cx, |d, cx| d.enqueue(spec, probe, label, once, cx))
     }
 
+    /// Stores one download of the drop shelf; `later` puts it into the list paused.
+    pub(crate) fn shelf_job(
+        &self,
+        url: &str,
+        preset: Preset,
+        playlist_index: Option<u32>,
+        probe: Option<&domain::ProbeResult>,
+        later: bool,
+        cx: &mut App,
+    ) -> Task<anyhow::Result<DownloadId>> {
+        let label = Some(preset_label(preset));
+        if !later {
+            return self.enqueue_job(url, preset, "", playlist_index, probe, label, None, cx);
+        }
+        let spec = self.job_spec(url, preset, "", playlist_index, cx);
+        self.downloads
+            .update(cx, |d, cx| d.enqueue_later(spec, probe, label, cx))
+    }
+
     /// Queues `url` now, with `preset` or [`Self::default_preset`]. A link that already has a row
     /// that is not failed or cancelled adds nothing and resolves with that row and `true`.
     /// Refuses with `Busy` until the list has loaded.

@@ -183,7 +183,8 @@ fn rate_limited(id: Option<u64>, ms: u64) -> Out {
     wire_err(id, e)
 }
 
-fn clean_url(u: &str) -> Option<String> {
+/// A link as the bridge takes one: http or https with a host, at most 2048 bytes.
+pub fn clean_url(u: &str) -> Option<String> {
     if u.len() > MAX_URL {
         return None;
     }
