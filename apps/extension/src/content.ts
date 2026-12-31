@@ -1,5 +1,6 @@
 import { Bar, type Anchor, type BarState, type View } from "./bar";
 import { linkTarget, MAX_URL, RICH_H, RICH_W } from "./link";
+import { behind, layerOf, postOf, stackAt } from "./player";
 import type { Checked } from "./protocol";
 
 const MIN_W = RICH_W, MIN_H = RICH_H, SMALL_LOOP_W = 480, BAR_H = 24, HIDE_MS = 1200, CHECKING_MS = 250, RECHECK_MS = 5000, DONE_MS = 2000, RETRY_MS = 2000, LINK_DWELL_MS = 150;
@@ -53,8 +54,8 @@ function eligible(v: HTMLVideoElement): boolean {
   if (!onScreen(r)) return false;
   const cs = getComputedStyle(v);
   if (cs.display === "none" || cs.visibility === "hidden" || +cs.opacity === 0) return false;
-  // muted autoplay loops without controls are thumbnail hover previews
-  if (r.width < SMALL_LOOP_W && v.muted && !v.controls && (v.loop || v.autoplay)) return false;
+  // muted autoplay loops without controls are thumbnail hover previews, except in a post: portrait videos are as narrow
+  if (r.width < SMALL_LOOP_W && v.muted && !v.controls && (v.loop || v.autoplay) && !postOf(v)) return false;
   return true;
 }
 
@@ -78,11 +79,6 @@ function thumbOf(a: HTMLAnchorElement): Element | null {
   return best;
 }
 
-/** The page of the post a video sits in: in a feed (X, Instagram) the link on the post's time. */
-function postOf(v: HTMLVideoElement): string | undefined {
-  const a = v.closest("article")?.querySelector("time")?.closest("a[href]");
-  return a instanceof HTMLAnchorElement ? a.href : undefined;
-}
 const urlOf = (el: HTMLVideoElement | HTMLAnchorElement) => (el instanceof HTMLAnchorElement ? el.href : postOf(el));
 
 /** Where the bar goes for this element and which variant, or null when it should not show now. */
@@ -199,11 +195,17 @@ function onPointer(e: PointerEvent) {
   const { clientX: x, clientY: y } = e;
   raf = requestAnimationFrame(() => {
     raf = 0;
-    const stack = document.elementsFromPoint(x, y);
+    const all = stackAt(document, x, y).filter((n) => n !== bar.host);
+    const layer = all[0] && layerOf(all[0]);
+    const stack = all.filter((n) => layerOf(n) === layer); // what an open viewer covers is not what the pointer is on
+    const deaf = stack[0] && !stack.some((n) => n instanceof HTMLVideoElement) ? behind(stack[0], x, y) : undefined;
+    if (deaf) stack.unshift(deaf);
     const anchors = stack.map((n) => n.closest?.("a[href]")).map((n) => (n instanceof HTMLAnchorElement ? n : undefined));
     const vi = stack.findIndex((n) => n instanceof HTMLVideoElement && eligible(n));
-    // a video over (or inside) a link to another page is that link's hover preview (YouTube home), not this page's player
-    const under = vi < 0 ? undefined : anchors.slice(vi).find((n) => n && linkTarget(n.href, location.href, n.getBoundingClientRect()));
+    const post = vi < 0 ? undefined : postOf(stack[vi]!);
+    // a video over (or inside) a link to another page is that link's hover preview (YouTube home), not this page's player;
+    // a link to the video's own post (Reddit lays one under the whole post) is not another page
+    const under = vi < 0 ? undefined : anchors.slice(vi).find((n) => n && n.href !== post && linkTarget(n.href, location.href, n.getBoundingClientRect()));
     const v = under || vi < 0 ? undefined : (stack[vi] as HTMLVideoElement); // otherwise videos win over links
     const a = v ? undefined : under ?? anchors.find(Boolean);
     if (a !== linkCand) { clearTimeout(linkTimer); linkTimer = undefined; linkCand = a; }

@@ -38,7 +38,7 @@ test("a link shows no Checking state: most links turn out not to be media", () =
 test("a hover-preview <video> over a link card sends that link, not the page url (YouTube home)", () => {
   const c = src("content.ts");
   // the video is a preview when an anchor to another page sits under it (or around it) in the hit stack
-  expect(c).toMatch(/anchors\.slice\(vi\)\.find\(\(n\) => n && linkTarget\(n\.href, location\.href/);
+  expect(c).toMatch(/anchors\.slice\(vi\)\.find\(\(n\) => n && n\.href !== post && linkTarget\(n\.href, location\.href/);
   expect(c).toMatch(/const v = under \|\| vi < 0 \? undefined/);
   expect(c).toMatch(/const a = v \? undefined : under \?\? anchors\.find\(Boolean\)/);
 });
