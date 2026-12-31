@@ -4,7 +4,7 @@
 //! hairline along its bottom edge counts down.
 
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
 use gpui::{
@@ -50,6 +50,8 @@ pub struct ToastLayer {
     items: Vec<Item>,
     hovered: bool,
     ticking: bool,
+    /// When time was last taken off the toasts.
+    counted: Instant,
 }
 
 struct Handle(Entity<ToastLayer>);
@@ -59,14 +61,34 @@ impl Global for Handle {}
 impl ToastLayer {
     /// Creates the layer and registers it.
     pub fn init(cx: &mut App) -> Entity<Self> {
-        let layer = cx.new(|_| Self {
+        let layer = cx.new(|cx| Self {
             next: 0,
             items: Vec::new(),
             hovered: false,
             ticking: false,
+            counted: cx.background_executor().now(),
         });
         cx.set_global(Handle(layer.clone()));
         layer
+    }
+
+    /// The pointer came over the toasts, or left: it holds their time.
+    fn hold(&mut self, hovered: bool, cx: &mut Context<Self>) {
+        self.count(cx);
+        self.hovered = hovered;
+        cx.notify();
+    }
+
+    /// Takes the time since the last count off every toast, none while the pointer holds them.
+    fn count(&mut self, cx: &App) {
+        let now = cx.background_executor().now();
+        let passed = now.saturating_duration_since(self.counted);
+        self.counted = now;
+        if !self.hovered {
+            for item in self.items.iter_mut().filter(|item| !item.leaving) {
+                item.left = item.left.saturating_sub(passed);
+            }
+        }
     }
 
     /// Fades the toast out, then drops it; with reduced motion it goes at once.
@@ -95,7 +117,7 @@ impl ToastLayer {
         .detach();
     }
 
-    /// Counts every toast down while the pointer is away, and dismisses the ones that ran out.
+    /// Dismisses the toasts that ran out, while there are any.
     fn tick(&mut self, cx: &mut Context<Self>) {
         if self.ticking {
             return;
@@ -106,20 +128,18 @@ impl ToastLayer {
                 cx.background_executor().timer(TICK).await;
                 let go = this
                     .update(cx, |layer, cx| {
+                        layer.count(cx);
                         if !layer.hovered {
                             let due: Vec<u64> = layer
                                 .items
-                                .iter_mut()
-                                .filter(|item| !item.leaving)
-                                .filter_map(|item| {
-                                    item.left = item.left.saturating_sub(TICK);
-                                    item.left.is_zero().then_some(item.id)
-                                })
+                                .iter()
+                                .filter(|item| !item.leaving && item.left.is_zero())
+                                .map(|item| item.id)
                                 .collect();
                             for id in due {
                                 layer.dismiss(id, cx);
                             }
-                            // the countdown hairlines move
+                            // with reduced motion the countdown hairlines move only here
                             cx.notify();
                         }
                         let live = !layer.items.is_empty();
@@ -170,10 +190,7 @@ pub fn inline(cx: &App) -> Option<gpui::AnyElement> {
             .min_w_0()
             .text_color(tone)
             .on_hover(move |hovered: &bool, _, cx| {
-                hover.update(cx, |layer, cx| {
-                    layer.hovered = *hovered;
-                    cx.notify();
-                })
+                hover.update(cx, |layer, cx| layer.hold(*hovered, cx))
             })
             .child(
                 gpui::svg()
@@ -225,6 +242,7 @@ pub fn toast(
     };
     let message = message.into();
     layer.update(cx, |layer, cx| {
+        layer.count(cx);
         layer.next += 1;
         let id = layer.next;
         let left = if action.is_some() {
@@ -250,7 +268,13 @@ pub fn toast(
 }
 
 impl Render for ToastLayer {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // the countdown hairlines run with every frame, not with the tick
+        self.count(cx);
+        let running = !self.hovered && self.items.iter().any(|item| !item.leaving);
+        if running && motion::animates(cx) {
+            window.request_animation_frame();
+        }
         let layer = cx.entity();
         let theme = *cx.theme();
         // laid over the page, out of its flow; the stack blocks the pointer so a click between
@@ -267,10 +291,7 @@ impl Render for ToastLayer {
             .items_end()
             .gap(px(8.))
             .when(!self.items.is_empty(), |this| this.occlude())
-            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                this.hovered = *hovered;
-                cx.notify();
-            }))
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| this.hold(*hovered, cx)))
             .children(self.items.iter().map(|item| {
                 let id = item.id;
                 let icon = match item.kind {
@@ -304,6 +325,7 @@ impl Render for ToastLayer {
                     .child(card)
                     .child(
                         div()
+                            .debug_selector(|| "toast-line".into())
                             .absolute()
                             .left(px(1.))
                             .bottom(px(1.))
@@ -318,5 +340,65 @@ impl Render for ToastLayer {
                         move |el, delta| el.opacity(if fade { 1. - delta } else { delta }),
                     )
             }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{Pixels, TestAppContext, VisualTestContext};
+
+    struct Page(Entity<ToastLayer>);
+
+    impl Render for Page {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().relative().size_full().child(self.0.clone())
+        }
+    }
+
+    /// One frame of the screen, `ms` after the last.
+    fn frame(cx: &mut VisualTestContext, ms: u64) -> Option<Pixels> {
+        cx.executor().advance_clock(Duration::from_millis(ms));
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
+        cx.debug_bounds("toast-line").map(|b| b.size.width)
+    }
+
+    #[gpui::test]
+    fn the_time_line_moves_with_every_frame_and_stands_under_the_pointer(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let settings = Default::default();
+            ui::Theme::init(
+                crate::look_of(&settings, None),
+                &crate::overrides_of(&settings, None),
+                cx,
+            )
+        });
+        let (page, cx) = cx.add_window_view(|_, cx| Page(ToastLayer::init(cx)));
+        let layer = page.read_with(cx, |page, _| page.0.clone());
+        // a pause before it must not count
+        frame(cx, 3000);
+        cx.update(|_, cx| toast(cx, Kind::Info, "Added", None));
+        let mut last = frame(cx, 0).unwrap();
+        for _ in 0..12 {
+            let next = frame(cx, 16).unwrap();
+            assert!(next < last, "{next:?} after {last:?}");
+            assert!(last - next < px(3.), "a jump: {last:?} to {next:?}");
+            last = next;
+        }
+
+        layer.update(cx, |layer, cx| layer.hold(true, cx));
+        let held = frame(cx, 0).unwrap();
+        assert_eq!(frame(cx, 5000), Some(held));
+        layer.update(cx, |layer, cx| layer.hold(false, cx));
+        let next = frame(cx, 16).unwrap();
+        assert!(next < held && held - next < px(3.), "{held:?} to {next:?}");
+
+        // the line is at its end when the toast goes, not before and not after
+        let left = LIFETIME - Duration::from_millis(13 * 16);
+        assert!(frame(cx, left.as_millis() as u64 - 50).unwrap() < px(8.));
+        frame(cx, 50 + TICK.as_millis() as u64);
+        frame(cx, LEAVE.as_millis() as u64);
+        assert!(layer.read_with(cx, |layer, _| layer.items.is_empty()));
     }
 }
