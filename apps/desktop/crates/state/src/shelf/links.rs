@@ -17,10 +17,7 @@ pub fn links(from: &ExternalLinks) -> Vec<String> {
     if let Some(url) = &from.url {
         return web(url).into_iter().collect();
     }
-    let words = from
-        .text
-        .split(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"'))
-        .filter_map(in_word);
+    let words = cli::clipboard::links(&from.text);
     let hrefs = from.html.as_deref().map(hrefs).unwrap_or_default();
     let mut seen = HashSet::new();
     words
@@ -65,31 +62,6 @@ pub fn file_links(paths: &[PathBuf]) -> Vec<String> {
 /// `link` as the bridge takes it: http or https, with a host, not too long.
 fn web(link: &str) -> Option<String> {
     bridge::clean_url(link)
-}
-
-/// The link in a word of prose, without the punctuation around it.
-fn in_word(word: &str) -> Option<&str> {
-    let lower = word.to_ascii_lowercase();
-    let start = [lower.find("http://"), lower.find("https://")]
-        .into_iter()
-        .flatten()
-        .min()?;
-    let mut link = &word[start..];
-    loop {
-        let unpaired = |open, close| link.matches(close).count() > link.matches(open).count();
-        let cut = match link.chars().last()? {
-            '.' | ',' | ';' | ':' | '!' | '?' | '\'' => true,
-            ')' => unpaired('(', ')'),
-            ']' => unpaired('[', ']'),
-            '}' => unpaired('{', '}'),
-            _ => false,
-        };
-        // a long tail of brackets would be quadratic, and no such link passes the length limit
-        if !cut || link.len() > MAX_URL {
-            return Some(link);
-        }
-        link = &link[..link.len() - 1];
-    }
 }
 
 /// The `href` of every `<a>` and `<area>`, in one pass over markup nobody checked.

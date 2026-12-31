@@ -6201,6 +6201,7 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "bridge",
+ "cli",
  "domain",
  "futures",
  "gpui",

@@ -18,14 +18,12 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use futures::StreamExt as _;
-use gpui::{App, Task};
+use gpui::{App, ExternalLinks, Task};
 use state::shelf::Clip;
 
 const CF_UNICODETEXT: u32 = 13;
 /// A longer text is not somebody copying links.
 const LONGEST: usize = 64 * 1024;
-/// The longest link, as the browser extension's bridge takes it.
-const LINK: usize = 2048;
 
 /// The clipboard, open.
 trait Board {
@@ -48,19 +46,19 @@ fn read(board: &impl Board, marks: Marks) -> Clip {
         || (board.has(marks.history) && board.dword(marks.history).is_none_or(|v| v == 0));
     let links = match private {
         true => Vec::new(),
-        false => board.text().map_or_else(Vec::new, |text| links(&text)),
+        false => board.text().map_or_else(Vec::new, |text| {
+            // found as in dragged text
+            state::shelf::links(&ExternalLinks {
+                text,
+                ..Default::default()
+            })
+        }),
     };
     Clip {
         links,
         private,
         ..Default::default()
     }
-}
-
-fn links(text: &str) -> Vec<String> {
-    let mut links = cli::clipboard::candidates(text);
-    links.retain(|l| l.len() <= LINK);
-    links
 }
 
 struct Open;
@@ -208,12 +206,13 @@ impl Listener {
                 history: RegisterClipboardFormatW(wide("CanIncludeInClipboardHistory").as_ptr()),
             }
         };
-        let handle = window as isize;
         let pump = cx.spawn(async move |cx| {
             while rx.next().await.is_some() {
                 // the program that copied may still hold the clipboard
                 for _ in 0..5 {
-                    if let Some(clip) = look(handle as HWND, marks) {
+                    // it may also make the text only now, and Windows waits for it: not here
+                    let clip = cx.background_executor().spawn(async move { look(marks) });
+                    if let Some(clip) = clip.await {
                         cx.update(|cx| told(clip, cx));
                         break;
                     }
@@ -224,7 +223,7 @@ impl Listener {
             }
         });
         Some(Self {
-            window: handle,
+            window: window as isize,
             _pump: pump,
         })
     }
@@ -237,9 +236,10 @@ impl Drop for Listener {
     }
 }
 
-/// One change of the clipboard, `None` when it cannot be opened just now.
-fn look(window: HWND, marks: Marks) -> Option<Clip> {
-    // SAFETY: no pointers but our own window.
+/// One change of the clipboard, `None` when it cannot be opened just now. Waits for a program that
+/// makes the text only when asked: not for the gpui thread.
+fn look(marks: Marks) -> Option<Clip> {
+    // SAFETY: no pointers.
     let (owner, front) = unsafe { (GetClipboardOwner(), GetForegroundWindow()) };
     let (own, in_front) = (ours(owner), ours(front));
     if own || in_front {
@@ -251,7 +251,7 @@ fn look(window: HWND, marks: Marks) -> Option<Clip> {
         });
     }
     // SAFETY: closed again by `Open`.
-    if unsafe { OpenClipboard(window) } == 0 {
+    if unsafe { OpenClipboard(std::ptr::null_mut()) } == 0 {
         return None;
     }
     Some(read(&Open, marks))
@@ -323,14 +323,5 @@ mod tests {
         forget(window);
         HEARD.set(None);
         assert!(rx.try_recv().is_ok());
-    }
-
-    #[test]
-    fn a_link_longer_than_the_bridge_takes_is_no_link() {
-        let long = format!("https://a.example/{}", "x".repeat(LINK));
-        assert_eq!(
-            links(&format!("{long} https://a.example/v")),
-            ["https://a.example/v"]
-        );
     }
 }

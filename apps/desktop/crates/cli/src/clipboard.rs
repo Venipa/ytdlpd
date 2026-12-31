@@ -10,27 +10,37 @@ pub trait ClipboardRead {
     fn text(&self) -> Option<String>;
 }
 
-/// http(s) links in `text` (whitespace separated, wrapping punctuation trimmed), deduplicated.
+/// What starts with http(s) in the words of `text`, without the punctuation and brackets around it.
+/// Not checked yet: see [`http_url`].
+pub fn links(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"'))
+        .filter_map(|word| {
+            let lower = word.to_ascii_lowercase();
+            let start = [lower.find("http://"), lower.find("https://")];
+            let (before, link) = word.split_at(start.into_iter().flatten().min()?);
+            // a closing bracket belongs to it when it closes one inside it (`Rust_(language)`), or
+            // when the link goes on after it and does not stand in brackets itself
+            let inside = before.ends_with(['(', '[', '{']);
+            let last = link.rfind(char::is_alphanumeric)?;
+            let mut open = [0; 3];
+            let end = link.char_indices().find(|&(at, c)| {
+                let Some(kind) = "()[]{}".find(c) else {
+                    return false;
+                };
+                open[kind / 2] += if kind % 2 == 0 { 1 } else { -1 };
+                open[kind / 2] < 0 && (inside || at > last)
+            });
+            let link = &link[..end.map_or(link.len(), |(at, _)| at)];
+            Some(link.trim_end_matches(['.', ',', ';', ':', '!', '?', '\'']))
+        })
+}
+
+/// The http(s) links in `text`, deduplicated.
 pub fn candidates(text: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    for tok in text.split_whitespace() {
-        let mut tok = tok;
-        loop {
-            let before = tok;
-            tok = tok.trim_matches(|c: char| {
-                matches!(c, '<' | '>' | '"' | '\'' | ',' | ';' | '.' | '!' | '?')
-            });
-            tok = tok.trim_start_matches('(');
-            // a `)` belongs to the link when it closes a `(` inside it (wikipedia `Rust_(language)`)
-            if tok.ends_with(')') && tok.matches(')').count() > tok.matches('(').count() {
-                tok = &tok[..tok.len() - 1];
-            }
-            if tok == before {
-                break;
-            }
-        }
-        if let Some(u) = http_url(tok).filter(|u| !out.contains(u)) {
-            out.push(u);
+    for link in links(text).filter_map(http_url) {
+        if !out.contains(&link) {
+            out.push(link);
         }
         if out.len() == LIMIT {
             break;
@@ -89,6 +99,20 @@ mod tests {
             assert_eq!(candidates(wrapped), ["https://x.y/a"], "{wrapped}");
         }
         assert_eq!(candidates("(https://x.y/a_(b))"), ["https://x.y/a_(b)"]);
+        // Markdown, and a link that stands against a word
+        assert_eq!(
+            candidates("**[Video](https://x.y/a)**, Link:https://x.y/b"),
+            ["https://x.y/a", "https://x.y/b"]
+        );
+        assert_eq!(
+            candidates("[https://x.y/a](https://x.y/a) (see https://x.y/b)."),
+            ["https://x.y/a", "https://x.y/b"]
+        );
+        // a bracket in the middle of a link that stands alone
+        assert_eq!(
+            candidates("https://x.y/?q=:)&p=1"),
+            ["https://x.y/?q=:)&p=1"]
+        );
         assert!(candidates("").is_empty() && candidates("hello world").is_empty());
         let many: String = (0..50).map(|i| format!("https://a.b/{i} ")).collect();
         assert_eq!(candidates(&many).len(), LIMIT);
