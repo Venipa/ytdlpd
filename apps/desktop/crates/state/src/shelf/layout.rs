@@ -27,6 +27,14 @@ pub const UNDER_BUTTONS: f32 = 4.0;
 pub const FOOTER: f32 = 41.0;
 /// The most rows the list that stays shows; the rest scroll.
 pub const LIST_ROWS: usize = 6;
+/// The tab a copied link shows first.
+pub const TAB: (f32, f32) = (208.0, 46.0);
+/// A row of the tab's menu, and the space above and below them.
+pub const MENU_ROW: f32 = 28.0;
+pub const MENU_PAD: f32 = 4.0;
+/// The close button of a shelf that came for a copied link, and how far it stands in from the header.
+pub const CLOSE: f32 = 20.0;
+const CLOSE_IN: f32 = 8.0;
 
 /// Something a link can be dropped on besides the default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -35,6 +43,10 @@ pub enum Choice {
     WholeList,
     ShowInFolder,
     Later,
+    /// The tab's menu: not for an hour, never for this site, the settings.
+    Hour,
+    Never,
+    Settings,
 }
 
 /// What a point means: a choice, or else the default download.
@@ -42,6 +54,8 @@ pub enum Choice {
 pub enum Target {
     Default,
     Choice(Choice),
+    /// The close button; only a shelf for a copied link has one.
+    Close,
 }
 
 /// A block of choices.
@@ -83,6 +97,8 @@ pub struct Layout {
     pub cells: Vec<(Choice, Bounds<Pixels>)>,
     /// The footer or list of an ending.
     pub body: Option<Bounds<Pixels>>,
+    /// The close button, inside the header.
+    pub close: Option<Bounds<Pixels>>,
     pub slide_from: Edge,
 }
 
@@ -175,21 +191,7 @@ pub fn layout(frame: Frame<'_>) -> Layout {
     let under = frame.ending.unwrap_or(picks);
     let height = 2.0 * BORDER + HEADER + under;
 
-    // the same share of the free width as the place, so corners stay corners
-    let free = |all: Pixels, taken: Pixels| f32::from(all - taken);
-    let spare = free(work.size.width, place.size.width);
-    let share = match spare > 0.0 {
-        true => free(place.origin.x, work.origin.x) / spare,
-        false => 0.0,
-    };
-    let x = work.origin.x + px((share * free(work.size.width, px(WIDTH)).max(0.0)).round());
-    // the header stands at the place's edge and the choices grow away from it
-    let y = match header_at_bottom {
-        true => place.bottom() - px(height),
-        false => place.top(),
-    };
-    let y = y.min(work.bottom() - px(height)).max(work.top());
-    let shelf = Bounds::new(point(x, y), size(px(WIDTH), px(height)));
+    let shelf = standing(work, place, WIDTH, height);
     let window = match frame.ending {
         Some(_) => shelf,
         None => place.union(&shelf),
@@ -211,18 +213,6 @@ pub fn layout(frame: Frame<'_>) -> Layout {
         cell.1 = moved(cell.1);
     }
 
-    // how far the place's middle is from each side of the work area
-    let middle = place.center();
-    let slide_from = [
-        (Edge::Right, work.right() - middle.x),
-        (Edge::Top, middle.y - work.top()),
-        (Edge::Bottom, work.bottom() - middle.y),
-        (Edge::Left, middle.x - work.left()),
-    ]
-    .into_iter()
-    .min_by(|a, b| f32::from(a.1).total_cmp(&f32::from(b.1)))
-    .map_or(Edge::Right, |e| e.0);
-
     Layout {
         window,
         shelf: moved(rect(0.0, 0.0, WIDTH, height)),
@@ -231,7 +221,105 @@ pub fn layout(frame: Frame<'_>) -> Layout {
         sections,
         cells,
         body: frame.ending.map(|h| moved(rect(BORDER, under_y, inner, h))),
-        slide_from,
+        close: None,
+        slide_from: nearest_side(work, place),
+    }
+}
+
+/// Where a box of this size stands for the place: the same share of the free width, so corners
+/// stay corners, and at the place's edge on the header's side.
+fn standing(
+    work: Bounds<Pixels>,
+    place: Bounds<Pixels>,
+    width: f32,
+    height: f32,
+) -> Bounds<Pixels> {
+    let free = |all: Pixels, taken: Pixels| f32::from(all - taken);
+    let spare = free(work.size.width, place.size.width);
+    let share = match spare > 0.0 {
+        true => free(place.origin.x, work.origin.x) / spare,
+        false => 0.0,
+    };
+    let x = work.origin.x + px((share * free(work.size.width, px(width)).max(0.0)).round());
+    let y = match place.center().y > work.center().y {
+        true => place.bottom() - px(height),
+        false => place.top(),
+    };
+    let y = y.min(work.bottom() - px(height)).max(work.top());
+    Bounds::new(point(x, y), size(px(width), px(height)))
+}
+
+/// The side of the work area the place is closest to.
+fn nearest_side(work: Bounds<Pixels>, place: Bounds<Pixels>) -> Edge {
+    let middle = place.center();
+    [
+        (Edge::Right, work.right() - middle.x),
+        (Edge::Top, middle.y - work.top()),
+        (Edge::Bottom, work.bottom() - middle.y),
+        (Edge::Left, middle.x - work.left()),
+    ]
+    .into_iter()
+    .min_by(|a, b| f32::from(a.1).total_cmp(&f32::from(b.1)))
+    .map_or(Edge::Right, |e| e.0)
+}
+
+impl Layout {
+    /// The same shelf for a copied link: its window is the shelf alone, so clicks beside it pass,
+    /// and it has a close button.
+    pub fn for_click(mut self) -> Self {
+        let back = point(px(0.), px(0.)) - self.shelf.origin;
+        let moved = |b: Bounds<Pixels>| Bounds::new(b.origin + back, b.size);
+        self.window = Bounds::new(self.window.origin + self.shelf.origin, self.shelf.size);
+        self.shelf = moved(self.shelf);
+        self.header = moved(self.header);
+        for section in &mut self.sections {
+            section.bounds = moved(section.bounds);
+            section.label = section.label.map(moved);
+        }
+        for cell in &mut self.cells {
+            cell.1 = moved(cell.1);
+        }
+        self.close = Some(rect(
+            f32::from(self.header.right()) - CLOSE_IN - CLOSE,
+            f32::from(self.header.top()) + CLOSE_IN,
+            CLOSE,
+            CLOSE,
+        ));
+        self
+    }
+}
+
+/// The tab (no `items`) or its menu: a small box at the place, on its own.
+pub fn small(work: Bounds<Pixels>, place: &ShelfPlace, items: &[Choice]) -> Layout {
+    let place = place_bounds(place, work);
+    let (width, height) = match items.len() {
+        0 => TAB,
+        n => (TAB.0, 2.0 * (BORDER + MENU_PAD) + n as f32 * MENU_ROW),
+    };
+    let window = standing(work, place, width, height);
+    let shelf = rect(0.0, 0.0, width, height);
+    let cells = items
+        .iter()
+        .enumerate()
+        .map(|(i, &item)| {
+            let y = BORDER + MENU_PAD + i as f32 * MENU_ROW;
+            (item, rect(BORDER, y, width - 2.0 * BORDER, MENU_ROW))
+        })
+        .collect();
+    Layout {
+        window,
+        shelf,
+        // a menu has none: every point of it is an item's
+        header: match items.is_empty() {
+            true => shelf,
+            false => rect(0.0, 0.0, width, 0.0),
+        },
+        header_at_bottom: false,
+        sections: Vec::new(),
+        cells,
+        body: None,
+        close: None,
+        slide_from: nearest_side(work, place),
     }
 }
 
@@ -243,6 +331,9 @@ fn covers(b: &Bounds<Pixels>, at: Point<Pixels>) -> bool {
 /// What a point of the window means. A point of the shelf outside its header is the nearest
 /// choice (labels, lines, paddings and gaps have no dead spots); all else is the default.
 pub fn target_at(layout: &Layout, at: Point<Pixels>) -> Target {
+    if layout.close.is_some_and(|close| covers(&close, at)) {
+        return Target::Close;
+    }
     // the choices reach from the header to the shelf's far edge, borders included
     let beyond = match layout.header_at_bottom {
         true => at.y < layout.header.top(),

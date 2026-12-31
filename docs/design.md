@@ -129,10 +129,11 @@ maple `motion` presets only. Result card unfold 160 ms ease-out (`Unfold`); ledg
 +------------------------------------------+
 ```
 - 360 wide, drawer fill, 1px edge, radius 2; blocks divided by hairlines. The header stands at the edge the shelf comes from: below the rows for a place in the lower half.
-- Slides out of that edge in 160 ms ease out and back in; still with reduced motion. A drop counts from the first frame.
+- Slides out of that edge in 160 ms ease out and back in; still with reduced motion. The choices unfold from the header in another 160 ms and never move themselves. All of it runs with every frame of the screen, though the window never has the focus. A drop counts from the first frame.
 - The block a drop would take has the quiet ink fill and a 1px ink line. Labels, lines, paddings and gaps belong to the nearest choice; no dead spots. A choice counts only after the pointer moved 8 px since the rows came.
 - Header by state: download icon with "Drop to download"; "Reading the page" with the amber travelling line; picture and title; "12 links"; the reason in the danger colour with all rows at 45%. A quality the video lacks is at 45% too.
 - After the drop: a card with the amber percent, its line and "Undo" for 3 s (a pointer that moves on it holds it); or nothing; or a list of call number, title and state with "Close".
+- Copied links (off until switched on): a 208 x 46 tab at the place ("Link copied" or "3 links copied", the sites under it, a 2px muted line that runs out over 6 s, in six steps with reduced motion), or at once the shelf. The pointer on either stops the time; on the tab it opens the shelf after 150 ms, which then goes 1.8 s after the pointer leaves (6 s for one that opened by itself). The shelf is the same, clicked instead of dropped on: "Click here for ...", a close button, and with several links their number as the picture and "or choose below". A rule that adds by itself shows the card, "by your rule for <site>". A right click gives a 208 wide menu of three 28 rows in the tab's stead: "Not for an hour", "Never for <site>", "Drop shelf settings".
 - It never takes the keyboard focus.
 
 ### What's new (sheet, after an update)

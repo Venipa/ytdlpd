@@ -4,6 +4,7 @@
 
 - On macOS and Linux, an update now shows the same small window as on Windows, and says so when it could not be installed.
 - Drop shelf on Windows: drag a link to the top right corner of the screen and a shelf comes out. Drop it on a format, or anywhere else on the shelf for your default. Its place, its look and what follows a drop are in Settings, Drop shelf.
+- The shelf can offer links you copy too: click a format instead of dropping on it. Off until you switch it on in Settings, Drop shelf, where you also choose one Ctrl+C or two, and a small tab or the whole shelf.
 - Drag a link, or marked text with links in it, from the browser onto the window to add it.
 
 ### Fixed

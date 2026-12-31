@@ -6,6 +6,8 @@
 #![allow(dead_code)]
 
 pub mod clipboard;
+#[cfg(windows)]
+mod copied;
 pub mod notify;
 pub mod register;
 #[cfg(windows)]

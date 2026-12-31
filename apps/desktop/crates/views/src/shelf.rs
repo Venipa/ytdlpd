@@ -9,14 +9,15 @@ use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
     Animation, AnimationExt as _, AnyElement, App, Bounds, Context, Div, DragMoveEvent, Entity,
-    EventEmitter, ExternalLinks, ExternalPaths, FileDropEvent, FontWeight, Pixels, Point,
-    SharedString, Stateful, Subscription, Task, Window, canvas, div, point, px, size,
+    EventEmitter, ExternalLinks, ExternalPaths, FileDropEvent, FontWeight, MouseButton,
+    MouseDownEvent, Pixels, Point, SharedString, Stateful, Subscription, Task, Window, canvas, div,
+    point, px, size,
 };
 use i18n::t;
 use state::AppState;
 use state::shelf::{
-    Came, Choice, Done, Dropped, Edge, Header, Info, Layout, Phase, Row, Screen, SectionKind,
-    Shelf, Target,
+    Came, Choice, Done, Dropped, Edge, Header, Info, Layout, Phase, Row, SHOW, Screen, SectionKind,
+    Shelf, Tab, Target,
 };
 use ui::{
     ActiveTheme as _, Button, MONO, ProgressRule, Rule, Scrollbar, Scroller, Text, Theme,
@@ -44,6 +45,14 @@ pub enum Content {
     Done { layout: Layout, done: Done },
     /// The list of what came through.
     Stay { layout: Layout, lines: Vec<Came> },
+    /// The tab for a copied link.
+    Tab { layout: Layout, tab: Tab },
+    /// The tab's menu.
+    Menu {
+        layout: Layout,
+        site: String,
+        hot: Target,
+    },
 }
 
 impl Content {
@@ -64,6 +73,15 @@ impl Content {
                 lines: shelf.stayed(cx),
                 layout,
             },
+            Phase::Tab => Self::Tab {
+                tab: shelf.tab()?,
+                layout,
+            },
+            Phase::Menu => Self::Menu {
+                site: shelf.menu_site(),
+                hot: shelf.target(cx),
+                layout,
+            },
             Phase::Hidden => return None,
         })
     }
@@ -71,9 +89,20 @@ impl Content {
     /// The window and what stands in it.
     pub fn layout(&self) -> &Layout {
         match self {
-            Self::Held { layout, .. } | Self::Done { layout, .. } | Self::Stay { layout, .. } => {
-                layout
-            }
+            Self::Held { layout, .. }
+            | Self::Done { layout, .. }
+            | Self::Stay { layout, .. }
+            | Self::Tab { layout, .. }
+            | Self::Menu { layout, .. } => layout,
+        }
+    }
+
+    /// Chosen by a click, not by a drop.
+    fn clicked(&self) -> bool {
+        match self {
+            Self::Held { header, .. } => header.clicked,
+            Self::Tab { .. } | Self::Menu { .. } => true,
+            Self::Done { .. } | Self::Stay { .. } => false,
         }
     }
 }
@@ -96,6 +125,8 @@ impl gpui::Global for Desk {}
 pub enum Event {
     /// The drag carries no link: the window closed and stays away for the rest of this drag.
     Refused,
+    /// "Drop shelf settings" in the tab's menu.
+    Settings,
 }
 
 /// The view of the shelf's window.
@@ -105,6 +136,10 @@ pub struct ShelfView {
     scene: Option<Content>,
     /// The scene is Try it's: it slides in and, after a moment, out.
     preview: bool,
+    /// It had something to show before its window was there to be seen, and slides in from then on.
+    waits: bool,
+    /// The choices were there from the start: they slide in with the shelf and do not unfold.
+    whole: bool,
     /// The preview is on its way out.
     going: bool,
     /// The last thing drawn, which also slides out.
@@ -119,6 +154,8 @@ pub struct ShelfView {
     dropped_at: Option<Point<Pixels>>,
     /// The pointer holds the confirmation.
     held: bool,
+    /// The pointer is over a copied link's tab or shelf.
+    over_it: bool,
     leaving: Option<Task<()>>,
     scroll: Entity<Scrollbar>,
     _observe: Subscription,
@@ -135,8 +172,11 @@ impl ShelfView {
         let observe = cx.observe_in(&shelf, window, |this, _, window, cx| {
             this.changed(window, cx)
         });
+        let shown = Content::of(shelf.read(cx), cx);
         Self {
-            shown: Content::of(shelf.read(cx), cx),
+            waits: shown.is_some(),
+            whole: matches!(&shown, Some(Content::Held { rows, .. }) if !rows.is_empty()),
+            shown,
             shelf,
             scene: None,
             preview: false,
@@ -146,6 +186,7 @@ impl ShelfView {
             dropped: false,
             dropped_at: None,
             held: false,
+            over_it: false,
             leaving: None,
             scroll: cx.new(|_| Scrollbar::new(gpui::ScrollHandle::new())),
             _observe: observe,
@@ -155,6 +196,7 @@ impl ShelfView {
     /// The window now stands at `origin` (logical screen coordinates).
     pub fn placed(&mut self, origin: Point<Pixels>) {
         self.origin = Some(origin);
+        self.waits = false;
     }
 
     /// The shelf as it first comes out, with nothing held over it, for a moment: it takes no drop.
@@ -172,6 +214,8 @@ impl ShelfView {
             have: None,
             in_list: false,
             list_videos: None,
+            clicked: false,
+            over: false,
         };
         let mut view = Self::new(window, cx);
         view.scene = Some(Content::Held {
@@ -181,6 +225,7 @@ impl ShelfView {
             target: Target::Default,
         });
         view.preview = true;
+        view.waits = true;
         view.leaving = Some(cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(PREVIEW).await;
             this.update(cx, |this, cx| {
@@ -200,6 +245,7 @@ impl ShelfView {
         }
         match Content::of(self.shelf.read(cx), cx) {
             Some(content) => {
+                self.over_it &= content.clicked();
                 self.shown = Some(content);
                 self.leaving = None;
                 self.dropped = false;
@@ -262,13 +308,33 @@ impl ShelfView {
             return;
         };
         let dropped = self.shelf.update(cx, |s, cx| s.drop_at(at, cx));
-        self.dropped = dropped != Dropped::Nothing;
+        self.done_with(dropped, at, cx);
+    }
+
+    /// The button came up on a shelf for a copied link.
+    fn click(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(at) = self.screen(at, cx) else {
+            return;
+        };
+        let dropped = self.shelf.update(cx, |s, cx| s.release(at, cx));
+        if dropped != Dropped::Nothing {
+            self.done_with(dropped, at, cx);
+        }
+    }
+
+    /// What follows a drop or a click that took something.
+    fn done_with(&mut self, dropped: Dropped, at: Point<Pixels>, cx: &mut Context<Self>) {
+        self.dropped = dropped == Dropped::Added;
         (self.dropped_at, self.held) = (Some(at), false);
-        if let Dropped::ShowInFolder(id) = dropped {
-            let downloads = AppState::global(cx).downloads.read(cx);
-            if let Some(path) = downloads.get(id).and_then(|r| r.file_path.clone()) {
-                os::show_in_folder(std::path::Path::new(&path));
+        match dropped {
+            Dropped::ShowInFolder(id) => {
+                let downloads = AppState::global(cx).downloads.read(cx);
+                if let Some(path) = downloads.get(id).and_then(|r| r.file_path.clone()) {
+                    os::show_in_folder(std::path::Path::new(&path));
+                }
             }
+            Dropped::Settings => cx.emit(Event::Settings),
+            Dropped::Added | Dropped::Nothing => {}
         }
     }
 
@@ -352,8 +418,13 @@ fn target(
         })
 }
 
-/// The picture's box: the video's picture, else an icon.
-fn picture(source: Option<String>, icon: Option<&'static str>, theme: &Theme) -> AnyElement {
+/// The picture's box: the video's picture, else an icon or how many links there are.
+fn picture(
+    source: Option<String>,
+    icon: Option<&'static str>,
+    theme: &Theme,
+    count: Option<usize>,
+) -> AnyElement {
     let (w, h) = (px(96.), px(54.));
     if let Some(source) = source {
         return Thumbnail::new(Some(source.into()), w).into_any_element();
@@ -367,6 +438,11 @@ fn picture(source: Option<String>, icon: Option<&'static str>, theme: &Theme) ->
         .h(h)
         .rounded(theme.radius)
         .bg(theme.muted)
+        .when_some(count, |this, n| {
+            this.text_size(theme.text(Text::Heading))
+                .font_features(tabular())
+                .child(n.to_string())
+        })
         .when_some(icon, |this, icon| {
             this.child(
                 gpui::svg()
@@ -427,11 +503,26 @@ fn held_header(layout: &Layout, header: &Header, hot: bool, cx: &App) -> Vec<Any
         Info::Read(read) => Some(read),
         _ => None,
     };
-    let drop_here = t!("dl-shelf-drop-for", format = format.as_ref());
+    // a copied link is clicked, a dragged one dropped
+    let drop_here = match header.clicked {
+        true => t!("dl-shelf-click-for", format = format.as_ref()),
+        false => t!("dl-shelf-drop-for", format = format.as_ref()),
+    };
     let mut lines: Vec<AnyElement> = Vec::new();
     let mut icon = None;
     let mut source = None;
-    if header.links > 1 {
+    let name = drop_here.clone();
+    let mut count = None;
+    if header.links > 1 && header.clicked {
+        count = Some(header.links);
+        lines.push(title(
+            t!("dl-shelf-copied-links", count = header.links),
+            &theme,
+        ));
+        let all = t!("dl-shelf-click-all", format = format.as_ref());
+        lines.push(small(&theme, all).into_any_element());
+        lines.push(small(&theme, t!("dl-shelf-or-below")).into_any_element());
+    } else if header.links > 1 {
         icon = Some("icons/download.svg");
         lines.push(title(t!("dl-shelf-links", count = header.links), &theme));
         lines.push(small(&theme, drop_here).into_any_element());
@@ -454,7 +545,11 @@ fn held_header(layout: &Layout, header: &Header, hot: bool, cx: &App) -> Vec<Any
             lines.push(
                 small(&theme, t!("dl-shelf-have", format = have.as_str())).into_any_element(),
             );
-            lines.push(small(&theme, t!("dl-shelf-again")).into_any_element());
+            let again = match header.clicked {
+                true => t!("dl-shelf-click-again"),
+                false => t!("dl-shelf-again"),
+            };
+            lines.push(small(&theme, again).into_any_element());
         } else {
             let length = read.duration_s.map(format::duration);
             let videos = read.videos.map(|n| t!("dl-shelf-videos", count = n));
@@ -477,7 +572,10 @@ fn held_header(layout: &Layout, header: &Header, hot: bool, cx: &App) -> Vec<Any
         }
     } else if header.info == Info::Reading {
         lines.push(title(t!("dl-status-probing"), &theme));
-        let drop_now = t!("dl-shelf-drop-now", format = format.as_ref());
+        let drop_now = match header.clicked {
+            true => t!("dl-shelf-click-now", format = format.as_ref()),
+            false => t!("dl-shelf-drop-now", format = format.as_ref()),
+        };
         lines.push(small(&theme, drop_now).into_any_element());
         lines.push(link_line(&header.link, &theme));
     } else {
@@ -496,17 +594,72 @@ fn held_header(layout: &Layout, header: &Header, hot: bool, cx: &App) -> Vec<Any
             lines.push(link_line(&header.link, &theme));
         }
     }
-    let name = t!("dl-shelf-drop-for", format = format.as_ref());
+    let shown = match count {
+        Some(n) => picture(None, None, &theme, Some(n)),
+        None => picture(source, icon, &theme, None),
+    };
     let mut parts = vec![
         target(layout.header, "shelf-header", name, hot, cx)
             .debug_selector(|| "shelf-header".into())
-            .child(head(picture(source, icon, &theme), lines))
+            // room for the close button
+            .child(head(shown, lines).when(header.clicked, |this| this.pr(px(32.))))
             .into_any_element(),
     ];
+    if let Some(close) = layout.close {
+        parts.push(
+            at(close)
+                .id("shelf-x")
+                .debug_selector(|| "shelf-x".into())
+                .role(Role::Button)
+                .aria_label(t!("dl-shelf-close"))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(theme.radius)
+                .child(
+                    gpui::svg()
+                        .path(icons::path("icons/x.svg"))
+                        .size(px(14.))
+                        .text_color(theme.muted_foreground),
+                )
+                .into_any_element(),
+        );
+    }
     if header.info == Info::Reading {
         parts.push(under(layout.header, Rule::Pulse).into_any_element());
     }
     parts
+}
+
+/// The tab's menu: three lines.
+fn menu(layout: &Layout, site: &str, hot: Target, cx: &App) -> Vec<AnyElement> {
+    layout
+        .cells
+        .iter()
+        .enumerate()
+        .map(|(i, (choice, cell))| {
+            let name = match choice {
+                Choice::Hour => t!("dl-shelf-hour"),
+                Choice::Never => t!("dl-shelf-never", site = site),
+                _ => t!("dl-shelf-settings"),
+            };
+            target(
+                *cell,
+                ("shelf-menu", i),
+                name.clone(),
+                hot == Target::Choice(*choice),
+                cx,
+            )
+            .debug_selector(move || format!("shelf-menu-{i}"))
+            // the drawing's menu marks its line by the ground alone
+            .border_color(gpui::transparent_black())
+            .flex()
+            .items_center()
+            .px(px(11.))
+            .child(line(name))
+            .into_any_element()
+        })
+        .collect()
 }
 
 fn choices(layout: &Layout, rows: &[Row], hot: Target, cx: &App) -> Vec<AnyElement> {
@@ -558,6 +711,7 @@ fn choices(layout: &Layout, rows: &[Row], hot: Target, cx: &App) -> Vec<AnyEleme
             ),
             Choice::ShowInFolder => (t!("dl-shelf-show"), None, None),
             Choice::Later => (t!("dl-shelf-later"), None, None),
+            Choice::Hour | Choice::Never | Choice::Settings => continue,
         };
         let spoken: SharedString = match &side {
             Some(side) => format!("{name}, {side}").into(),
@@ -651,6 +805,70 @@ fn status_line(status: DownloadStatus, progress: f64) -> SharedString {
 }
 
 impl ShelfView {
+    /// The small tab: what was copied, and the time it has left along its lower edge.
+    fn tab(&self, layout: &Layout, tab: &Tab, cx: &App) -> AnyElement {
+        let theme = *cx.theme();
+        let name = t!("dl-shelf-tab", count = tab.links);
+        let spoken: SharedString = format!("{name}, {}", tab.sites).into();
+        let bar = div()
+            .absolute()
+            .left_0()
+            .bottom_0()
+            .h(px(2.))
+            .w_full()
+            .bg(theme.muted_foreground);
+        // the pointer stops the time, and a made-up state has none
+        let bar = match self.held_still() {
+            true => bar.into_any_element(),
+            false => {
+                let steps = cx.reduce_motion();
+                bar.with_animation(
+                    ("shelf-tab-time", tab.turn as usize),
+                    Animation::new(SHOW),
+                    move |bar, t| {
+                        let t = match steps {
+                            true => (t * 6.).floor() / 6.,
+                            false => t,
+                        };
+                        bar.w(gpui::relative(1. - t))
+                    },
+                )
+                .into_any_element()
+            }
+        };
+        at(layout.header)
+            .id("shelf-tab")
+            .debug_selector(|| "shelf-tab".into())
+            .role(Role::Button)
+            .aria_label(spoken)
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .px(px(11.))
+            .child(
+                gpui::svg()
+                    .path(icons::path("icons/download.svg"))
+                    .flex_none()
+                    .size(px(18.))
+                    .text_color(theme.foreground),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .child(line(name).font_weight(FontWeight::MEDIUM))
+                    .child(small(&theme, tab.sites.clone())),
+            )
+            .child(bar)
+            .into_any_element()
+    }
+
+    fn held_still(&self) -> bool {
+        self.scene.is_some() || self.over_it
+    }
+
     fn done(&self, layout: &Layout, done: &Done, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let theme = *cx.theme();
         let name = done
@@ -665,6 +883,14 @@ impl ShelfView {
             (true, _) => Some(t!("dl-shelf-later")),
             (false, preset) => preset.map(format_name),
         };
+        let what = match (&done.rule, what) {
+            (Some(site), Some(what)) => Some(t!(
+                "dl-shelf-by-rule",
+                format = what.as_ref(),
+                site = site.as_str()
+            )),
+            (_, what) => what,
+        };
         let mut lines = vec![title(name, &theme)];
         lines.extend(what.map(|w| small(&theme, w).into_any_element()));
         let progress = done.progress.filter(|_| !done.later);
@@ -678,7 +904,7 @@ impl ShelfView {
         let mut parts = vec![
             at(layout.header)
                 .child(head(
-                    picture(None, Some("icons/download.svg"), &theme),
+                    picture(None, Some("icons/download.svg"), &theme, None),
                     lines,
                 ))
                 .into_any_element(),
@@ -726,7 +952,7 @@ impl ShelfView {
         let mut parts = vec![
             at(layout.header)
                 .child(head(
-                    picture(None, Some("icons/download.svg"), &theme),
+                    picture(None, Some("icons/download.svg"), &theme, None),
                     head_lines,
                 ))
                 .into_any_element(),
@@ -850,20 +1076,22 @@ impl Render for ShelfView {
         let Some(content) = self.scene.clone().or_else(|| self.shown.clone()) else {
             return root;
         };
-        // Try it starts to slide once its window is there to be seen
-        if self.preview && self.origin.is_none() {
+        if self.waits {
             return root;
         }
         let layout = content.layout().clone();
         let mut parts = Vec::new();
         match &content {
+            Content::Tab { tab, .. } => parts.push(self.tab(&layout, tab, cx)),
+            Content::Menu { site, hot, .. } => parts.extend(menu(&layout, site, *hot, cx)),
             Content::Held {
                 header,
                 rows,
                 target,
                 ..
             } => {
-                let hot = *target == Target::Default;
+                // a drop takes the default from anywhere; a click only where it is made
+                let hot = *target == Target::Default && (!header.clicked || header.over);
                 parts.extend(held_header(&layout, header, hot, cx));
                 if layout.header_at_bottom && !rows.is_empty() {
                     let edge =
@@ -896,6 +1124,49 @@ impl Render for ShelfView {
             }
             Content::Stay { lines, .. } => parts.extend(self.stay(&layout, lines, cx)),
         }
+        // the whole window takes the clicks, so gaps and lines mean what `target_at` says, also
+        // while the choices unfold
+        let clicks = (content.clicked() && self.scene.is_none()).then(|| {
+            div()
+                .id("shelf-clicks")
+                .debug_selector(|| "shelf-clicks".into())
+                .absolute()
+                .size_full()
+                .cursor(gpui::CursorStyle::PointingHand)
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, e: &MouseDownEvent, _, cx| {
+                        if let Some(at) = this.screen(e.position, cx) {
+                            this.shelf.update(cx, |s, cx| s.press(at, cx));
+                        }
+                    }),
+                )
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|this, e: &gpui::MouseUpEvent, _, cx| this.click(e.position, cx)),
+                )
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                        this.shelf.update(cx, |s, cx| s.menu(cx));
+                    }),
+                )
+                .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, _, cx| {
+                    if cx.has_active_drag() {
+                        return;
+                    }
+                    if let Some(at) = this.screen(e.position, cx) {
+                        this.over_it = true;
+                        this.shelf.update(cx, |s, cx| s.pointer_moved(at, cx));
+                    }
+                }))
+                .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                    if !*hovered {
+                        this.over_it = false;
+                        this.shelf.update(cx, |s, cx| s.pointer_left(cx));
+                    }
+                }))
+        });
         let (window_size, shelf) = (layout.window.size, layout.shelf);
         let below = window_size.height - shelf.bottom();
         // hung from the header's side, so the box can grow over the choices without moving them
@@ -931,7 +1202,7 @@ impl Render for ShelfView {
         };
         let still = cx.reduce_motion() || (self.scene.is_some() && !self.preview);
         let choices = matches!(&content, Content::Held { rows, .. } if !rows.is_empty());
-        let shelf_box = match choices && !out && !still {
+        let shelf_box = match choices && !self.whole && !out && !still {
             true => {
                 let least = layout.header.size.height + px(2.);
                 shelf_box
@@ -967,9 +1238,9 @@ impl Render for ShelfView {
             .h(window_size.height)
             .child(shelf_box);
         if still {
-            return root.child(body);
+            return root.child(body).children(clicks);
         }
-        root.child(body.with_animation(
+        let body = body.with_animation(
             if out { "shelf-out" } else { "shelf-in" },
             Animation::new(SLIDE).with_easing(ease_out_cubic),
             move |body, delta| {
@@ -977,7 +1248,8 @@ impl Render for ShelfView {
                 body.left(late.x + away.x * gone)
                     .top(late.y + away.y * gone)
             },
-        ))
+        );
+        root.child(body).children(clicks)
     }
 }
 

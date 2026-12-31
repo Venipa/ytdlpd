@@ -18,6 +18,8 @@ pub struct Intake {
     offered: Vec<String>,
     /// Every link offered or added this session, so the same link is not offered twice.
     seen: std::collections::HashSet<String>,
+    /// What the strip has offered or added: the drop shelf leaves these alone.
+    strip: std::collections::HashSet<String>,
 }
 
 /// The links in `urls` not in `seen`, which they join.
@@ -73,6 +75,7 @@ impl Intake {
         if urls.is_empty() {
             return;
         }
+        self.strip.extend(urls.iter().cloned());
         self.pending.extend(urls.iter().cloned());
         cx.emit(IntakeEvent::Add(urls));
         cx.notify();
@@ -84,9 +87,19 @@ impl Intake {
         if urls.is_empty() {
             return;
         }
+        self.strip.extend(urls.iter().cloned());
         self.offered = urls.clone();
         cx.emit(IntakeEvent::Offer(urls));
         cx.notify();
+    }
+
+    /// Links the drop shelf has offered: the strip leaves them alone.
+    pub fn mark_seen(&mut self, urls: &[String]) {
+        self.seen.extend(urls.iter().cloned());
+    }
+
+    pub fn offered_by_strip(&self, url: &str) -> bool {
+        self.strip.contains(url)
     }
 
     /// Takes the links added before anyone listened.

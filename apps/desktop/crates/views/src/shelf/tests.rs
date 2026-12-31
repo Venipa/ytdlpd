@@ -467,3 +467,110 @@ fn the_shelf_stands_still_until_its_window_has_grown(cx: &mut TestAppContext) {
     let now = cx.debug_bounds("shelf-header").unwrap().origin;
     assert_eq!(grown + now, before + header);
 }
+
+// ---- copied links ----
+
+impl Rig {
+    /// Copies the link with the setting on, then opens its window as the platform does.
+    fn copied<'a>(
+        &self,
+        cx: &'a mut TestAppContext,
+        show: domain::CopiedShow,
+    ) -> (Entity<ShelfView>, &'a mut VisualTestContext) {
+        self.settings(cx, |s| (s.copied.on, s.copied.show) = (true, show));
+        self.app.shelf.update(cx, |s, cx| {
+            s.set_screen(gpui::bounds(
+                point(px(0.), px(0.)),
+                gpui::size(px(1920.), px(1040.)),
+            ));
+            let clip = state::shelf::Clip {
+                links: vec![LINK.to_string()],
+                ..Default::default()
+            };
+            s.copied(clip, Arc::new(|_| true), cx)
+        });
+        cx.run_until_parked();
+        // the slide runs on the real clock: without it the window is where it is drawn
+        cx.update(|cx| cx.set_reduce_motion(true));
+        let (view, cx) = self.open(cx);
+        // it waits for its window, which opens because there is something to show
+        assert!(cx.debug_bounds("shelf-box").is_none());
+        let origin = self.layout(cx).window.origin;
+        view.update(cx, |view, cx| {
+            view.placed(origin);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        (view, cx)
+    }
+}
+
+fn click(cx: &mut VisualTestContext, down: Point<Pixels>, up: Point<Pixels>) {
+    let left = gpui::MouseButton::Left;
+    cx.simulate_mouse_down(down, left, Default::default());
+    cx.simulate_mouse_up(up, left, Default::default());
+    cx.run_until_parked();
+}
+
+fn cell(layout: &Layout, choice: Choice) -> Point<Pixels> {
+    let found = layout.cells.iter().find(|c| c.0 == choice);
+    found.expect("a cell").1.center()
+}
+
+#[gpui::test]
+fn a_click_on_a_copied_links_shelf_takes_the_choice(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let (_, cx) = rig.copied(cx, domain::CopiedShow::Shelf);
+    let layout = rig.layout(cx);
+    let mp3 = cell(
+        &layout,
+        Choice::Preset(domain::Preset::Audio(domain::AudioFormat::Mp3)),
+    );
+    click(cx, layout.header.center(), mp3);
+    assert!(rig.rows(cx).is_empty(), "pressed on one, let go on another");
+    assert!(cx.debug_bounds("shelf-x").is_some(), "a close button");
+    click(cx, mp3, mp3);
+    assert_eq!(rig.rows(cx)[0].0, "mp3");
+}
+
+#[gpui::test]
+fn the_pointer_opens_the_tab_and_takes_it_away_again(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let (_, cx) = rig.copied(cx, domain::CopiedShow::Tab);
+    assert_eq!(rig.phase(cx), Phase::Tab);
+    let at = cx.debug_bounds("shelf-tab").expect("the tab").center();
+    cx.simulate_mouse_move(at, None, Default::default());
+    cx.executor().advance_clock(state::shelf::OPEN);
+    cx.run_until_parked();
+    assert_eq!(rig.phase(cx), Phase::Choices);
+    cx.simulate_mouse_move(point(px(-20.), px(-20.)), None, Default::default());
+    cx.executor().advance_clock(state::shelf::LINGER);
+    cx.run_until_parked();
+    assert_eq!(rig.phase(cx), Phase::Hidden);
+}
+
+#[gpui::test]
+fn a_right_click_opens_the_menu_whose_last_line_is_the_settings(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let (view, cx) = rig.copied(cx, domain::CopiedShow::Tab);
+    let asked: Rc<Cell<bool>> = Default::default();
+    let seen = asked.clone();
+    cx.update(|_, cx| {
+        cx.subscribe(&view, move |_, event, _| {
+            seen.set(*event == Event::Settings)
+        })
+        .detach()
+    });
+    let at = cx.debug_bounds("shelf-tab").expect("the tab").center();
+    let right = gpui::MouseButton::Right;
+    cx.simulate_mouse_down(at, right, Default::default());
+    cx.run_until_parked();
+    assert_eq!(rig.phase(cx), Phase::Menu);
+    for i in 0..3 {
+        let name = ["shelf-menu-0", "shelf-menu-1", "shelf-menu-2"][i];
+        assert!(cx.debug_bounds(name).is_some(), "{name}");
+    }
+    let last = cell(&rig.layout(cx), Choice::Settings);
+    click(cx, last, last);
+    assert!(asked.get());
+}

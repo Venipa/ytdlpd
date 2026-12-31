@@ -285,3 +285,34 @@ fn all_of_it_waits_while_the_switch_is_off(cx: &mut TestAppContext) {
     assert!(rig.shelf(cx).on);
     assert_eq!(rig.tried.get(), 1);
 }
+
+#[gpui::test]
+fn what_a_copied_link_does_is_set_only_while_it_is_on(cx: &mut TestAppContext) {
+    let (rig, cx) = open(cx, |_| {});
+    let click = |cx: &mut VisualTestContext, name: &'static str| {
+        let at = drawn(cx, name).center();
+        cx.simulate_click(at, Modifiers::default());
+        frames(cx);
+    };
+    // off from the start, and its choices with it
+    assert!(!rig.shelf(cx).copied.on);
+    click(cx, "shelf-show-shelf");
+    click(cx, "shelf-trigger-twice");
+    assert_eq!(rig.shelf(cx).copied, Default::default());
+    click(cx, "shelf-copied");
+    assert!(rig.shelf(cx).copied.on);
+    click(cx, "shelf-show-shelf");
+    click(cx, "shelf-trigger-twice");
+    let copied = rig.shelf(cx).copied;
+    assert_eq!(copied.show, domain::CopiedShow::Shelf);
+    assert_eq!(copied.trigger, domain::CopiedTrigger::Twice);
+}
+
+#[gpui::test]
+fn with_the_shelf_off_copied_links_cannot_be_switched_on(cx: &mut TestAppContext) {
+    let (rig, cx) = open(cx, |s| s.on = false);
+    let at = drawn(cx, "shelf-copied").center();
+    cx.simulate_click(at, Modifiers::default());
+    frames(cx);
+    assert!(!rig.shelf(cx).copied.on);
+}

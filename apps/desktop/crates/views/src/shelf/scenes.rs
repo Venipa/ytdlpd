@@ -3,7 +3,8 @@ use domain::{AudioFormat as A, DownloadId, DownloadStatus, ErrorCode, Preset, Sh
 use domain::{ShelfPlace, VideoQuality as V};
 use gpui::{Bounds, Context, Window, point, px, size};
 use state::shelf::{
-    Came, Choice, Done, FOOTER, Frame, Have, Header, Info, ROW, Read, Row, Target, layout,
+    Came, Choice, Done, FOOTER, Frame, Have, Header, Info, ROW, Read, Row, Tab, Target, layout,
+    small,
 };
 
 use super::{Content, ShelfView};
@@ -53,6 +54,33 @@ fn rows(default: Preset, extra: &[Choice], sizes: bool) -> Vec<Row> {
     rows
 }
 
+/// The tab, with one link or three, and its menu.
+fn small_scene(name: &str, place: &ShelfPlace, work: gpui::Bounds<gpui::Pixels>) -> Content {
+    if name == "shelf-copied-menu" {
+        return Content::Menu {
+            layout: small(
+                work,
+                place,
+                &[Choice::Hour, Choice::Never, Choice::Settings],
+            ),
+            site: "youtube.com".into(),
+            hot: Target::Choice(Choice::Hour),
+        };
+    }
+    let (links, sites) = match name {
+        "shelf-copied-tab" => (1, "youtube.com"),
+        _ => (3, "youtube.com, vimeo.com"),
+    };
+    Content::Tab {
+        layout: small(work, place, &[]),
+        tab: Tab {
+            links,
+            sites: sites.into(),
+            turn: 0,
+        },
+    }
+}
+
 fn content(name: &str) -> Option<Content> {
     let work = Bounds::new(point(px(0.), px(0.)), size(px(1920.), px(1040.)));
     let mut place = ShelfPlace::default();
@@ -72,6 +100,8 @@ fn content(name: &str) -> Option<Content> {
         have: None,
         in_list: false,
         list_videos: None,
+        clicked: false,
+        over: false,
     };
     let mut list = rows(default, &[], true);
     let mut target = Target::Default;
@@ -112,7 +142,22 @@ fn content(name: &str) -> Option<Content> {
                 row.dimmed = true;
             }
         }
-        "shelf-confirm" | "shelf-stay" => {}
+        "shelf-confirm" | "shelf-stay" | "shelf-copied-rule" => {}
+        // a copied link's shelf, clicked instead of dropped on
+        "shelf-copied-rows" => header.clicked = true,
+        "shelf-copied-buttons" => {
+            header.clicked = true;
+            style = ShelfChoices::Buttons;
+            target = Target::Choice(Choice::Preset(Preset::Audio(A::Mp3)));
+        }
+        "shelf-copied-links" => {
+            (header.links, header.info) = (3, Info::NotRead);
+            header.clicked = true;
+            list = rows(default, &[], false);
+        }
+        "shelf-copied-tab" | "shelf-copied-tabs" | "shelf-copied-menu" => {
+            return Some(small_scene(name, &place, work));
+        }
         _ => return None,
     }
     let choices: Vec<Choice> = list.iter().map(|r| r.choice).collect();
@@ -137,7 +182,7 @@ fn content(name: &str) -> Option<Content> {
     })
     .collect();
     let ending = match name {
-        "shelf-confirm" => Some(FOOTER),
+        "shelf-confirm" | "shelf-copied-rule" => Some(FOOTER),
         "shelf-stay" => Some(came.len() as f32 * ROW + FOOTER),
         _ => None,
     };
@@ -151,8 +196,12 @@ fn content(name: &str) -> Option<Content> {
         },
         ending,
     });
+    let layout = match header.clicked {
+        true => layout.for_click(),
+        false => layout,
+    };
     Some(match name {
-        "shelf-confirm" => Content::Done {
+        "shelf-confirm" | "shelf-copied-rule" => Content::Done {
             layout,
             done: Done {
                 title: Some("Small tools, a talk".into()),
@@ -161,6 +210,7 @@ fn content(name: &str) -> Option<Content> {
                 count: 1,
                 later: false,
                 progress: Some(0.04),
+                rule: (name == "shelf-copied-rule").then(|| "youtube.com".into()),
             },
         },
         "shelf-stay" => Content::Stay {

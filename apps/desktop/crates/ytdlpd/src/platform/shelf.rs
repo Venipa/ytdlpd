@@ -6,6 +6,7 @@
 //! looked at every [`LOOK`] while a button holds a drag; there is no mouse hook.
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use domain::{ShelfPlace, ShelfSettings};
@@ -16,8 +17,11 @@ use gpui::{
     WindowBounds, WindowHandle, WindowId, WindowKind, WindowOptions, point, px, size,
 };
 use raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
+use router::{Destination, SettingsPage};
 use state::AppState;
-use state::shelf::{Frame, Phase, Screen, layout, place_bounds, screen_for};
+use state::shelf::{Clip, Frame, Phase, Screen, layout, place_bounds, screen_for};
+
+use super::copied::Listener;
 use views::shelf::{Desk, Event, ShelfView};
 use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
 use windows_sys::Win32::Graphics::Dwm::{DWMWA_TRANSITIONS_FORCEDISABLED, DwmSetWindowAttribute};
@@ -181,8 +185,10 @@ struct Watcher {
     /// Every window opened and not yet reported closed: a refused one is forgotten before it goes.
     ours: Vec<WindowId>,
     looking: Option<Task<()>>,
-    /// The `shelf-live` scene: no drag is watched.
+    /// A debug scene: no drag is watched and no clipboard.
     deaf: bool,
+    /// There while copied links are offered.
+    listener: Option<Listener>,
     _pump: Option<Task<()>>,
 }
 
@@ -223,8 +229,49 @@ pub fn install(cx: &mut App) {
     follow(cx);
 }
 
+/// Whether the clipboard is to be listened to.
+fn listens(shelf: &ShelfSettings, deaf: bool) -> bool {
+    shelf.on && shelf.copied.on && !deaf
+}
+
+/// Makes what `slot` holds when it is wanted and missing, and drops it when it is not.
+fn hold_while<T>(slot: &mut Option<T>, wanted: bool, make: impl FnOnce() -> Option<T>) {
+    match wanted {
+        true if slot.is_none() => *slot = make(),
+        true => {}
+        false => *slot = None,
+    }
+}
+
+/// A link was copied: hand it to the shelf, which decides.
+fn copied(mut clip: Clip, cx: &mut App) {
+    let shelf = settings(cx);
+    let Some(screen) = screen(&shelf.place, cx) else {
+        return;
+    };
+    clip.full_screen = !clip.links.is_empty() && full_screen(&screen);
+    let known = Arc::new(crate::browser::known);
+    AppState::global(cx).shelf.update(cx, |s, cx| {
+        s.set_screen(screen.work);
+        s.copied(clip, known, cx)
+    });
+}
+
 /// Sets or takes the hook as the setting says.
 fn follow(cx: &mut App) {
+    let watcher = cx.global::<Watcher>();
+    let listen = listens(&settings(cx), watcher.deaf);
+    let mut listener = cx.global_mut::<Watcher>().listener.take();
+    hold_while(&mut listener, listen, || {
+        // the extractors load on the first check; do it before somebody copies
+        crate::browser::warm(&AppState::global(cx).io.handle());
+        Listener::new(cx, copied)
+    });
+    cx.global_mut::<Watcher>().listener = listener;
+    if !listen {
+        let shelf = AppState::global(cx).shelf;
+        shelf.update(cx, |s, cx| s.dismiss_copied(cx));
+    }
     let on = settings(cx).on && !cx.global::<Watcher>().deaf;
     let watcher = cx.global_mut::<Watcher>();
     if on && watcher.hook == 0 {
@@ -311,7 +358,7 @@ fn ended(cx: &mut App) {
                     // cancelled, or dropped elsewhere; after a drop on the shelf nothing is held
                     if cx.global::<Watcher>().drag == drag {
                         let shelf = AppState::global(cx).shelf;
-                        shelf.update(cx, |s, cx| s.cancel(cx));
+                        shelf.update(cx, |s, cx| s.drag_ended(cx));
                     }
                 });
             })
@@ -391,7 +438,17 @@ fn look(cx: &mut App) {
         return;
     };
     let shelf = settings(cx);
-    let offered = AppState::global(cx).shelf.read(cx).phase() != Phase::Hidden;
+    let Some(screen) = screen(&shelf.place, cx) else {
+        return;
+    };
+    let place = place_bounds(&shelf.place, screen.work);
+    let in_place = holds(physical(place, screen.scale), pointer);
+    // a drag into the place takes over from a copied link's tab or shelf
+    let entity = AppState::global(cx).shelf;
+    if in_place && entity.update(cx, |s, cx| s.dismiss_copied(cx)) {
+        close(cx);
+    }
+    let offered = entity.read(cx).phase() != Phase::Hidden;
     // a window the view has closed is forgotten
     if let Some(open) = &cx.global::<Watcher>().window
         && open.handle.entity(cx).is_err()
@@ -409,11 +466,6 @@ fn look(cx: &mut App) {
         }
     });
     let refused = watcher.refused;
-    let Some(screen) = screen(&shelf.place, cx) else {
-        return;
-    };
-    let place = place_bounds(&shelf.place, screen.work);
-    let in_place = holds(physical(place, screen.scale), pointer);
     let mut look = Look {
         on: shelf.on,
         full_screen: false,
@@ -447,6 +499,18 @@ fn open(shelf: &ShelfSettings, screen: Screen, pointer: (i32, i32), cx: &mut App
         ending: None,
     })
     .window;
+    open_at(bounds, screen, pointer, false, cx);
+}
+
+/// Opens the window there and listens to its view. `offered`: it already has its links, so the
+/// view closes it.
+fn open_at(
+    bounds: Bounds<Pixels>,
+    screen: Screen,
+    pointer: (i32, i32),
+    offered: bool,
+    cx: &mut App,
+) {
     let Some(handle) = window(bounds, screen.display, ShelfView::new, cx) else {
         return;
     };
@@ -457,18 +521,23 @@ fn open(shelf: &ShelfSettings, screen: Screen, pointer: (i32, i32), cx: &mut App
                 watcher.refused = true;
                 watcher.window = None;
             }
+            Event::Settings => {
+                super::emit(super::Event::Show, cx);
+                router::navigate(Destination::Settings(SettingsPage::Shelf), cx);
+            }
         })
         .detach();
     }
+    let scale = screen.scale;
     cx.global_mut::<Watcher>().window = Some(Open {
         handle,
-        offered: false,
+        offered,
         since: Instant::now(),
         pointer,
         at: bounds,
-        screen: screen.clone(),
+        screen,
     });
-    place(handle, bounds, screen.scale, cx);
+    place(handle, bounds, scale, cx);
 }
 
 fn close(cx: &mut App) {
@@ -516,23 +585,35 @@ fn end_preview(cx: &mut App) {
     }
 }
 
-/// Moves the window when the layout changes: the choices arrive, or an ending begins.
+/// Moves the window when the layout changes: the choices arrive, or an ending begins. A copied
+/// link has no drag to open one, so it is opened here.
 fn follow_window(cx: &mut App) {
-    let Some(bounds) = AppState::global(cx)
-        .shelf
-        .read(cx)
-        .layout(cx)
-        .map(|l| l.window)
-    else {
+    let entity = AppState::global(cx).shelf;
+    let shelf = entity.read(cx);
+    let needs = shelf.needs_window();
+    let Some(bounds) = shelf.layout(cx).map(|l| l.window) else {
         return;
     };
+    // a window the view has closed is forgotten
+    if let Some(open) = &cx.global::<Watcher>().window
+        && open.handle.entity(cx).is_err()
+    {
+        cx.global_mut::<Watcher>().window = None;
+    }
     let watcher = cx.global_mut::<Watcher>();
-    let Some(open) = watcher.window.as_mut().filter(|w| w.at != bounds) else {
-        return;
-    };
-    open.at = bounds;
-    let (handle, scale) = (open.handle, open.screen.scale);
-    place(handle, bounds, scale, cx);
+    match watcher.window.as_mut() {
+        Some(open) if open.at != bounds => {
+            open.at = bounds;
+            let (handle, scale) = (open.handle, open.screen.scale);
+            place(handle, bounds, scale, cx);
+        }
+        None if needs => {
+            if let Some(screen) = screen(&settings(cx).place, cx) {
+                open_at(bounds, screen, (0, 0), true, cx);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// A window of the shelf's kind: hidden until [`place`] shows it.
@@ -638,9 +719,19 @@ fn show_at(hwnd: HWND, [left, top, right, bottom]: [i32; 4]) {
 /// Opens the shelf's window with a made-up state, for `--screen shelf-…`. `shelf-live` is the
 /// real window after three seconds, without the watcher: for a drag made by a test.
 pub fn open_scene(name: &str, cx: &mut App) -> bool {
-    if name == "shelf-live" {
+    // a picture watches nothing of the user's
+    if name.starts_with("shelf-") {
         cx.global_mut::<Watcher>().deaf = true;
         follow(cx);
+    }
+    // the settings page with copied links on, in the main window
+    if name == "shelf-settings-copied" {
+        let settings = AppState::global(cx).settings;
+        settings.update(cx, |s, cx| s.update(|s| s.shelf.copied.on = true, cx));
+        router::navigate(Destination::Settings(SettingsPage::Shelf), cx);
+        return false;
+    }
+    if name == "shelf-live" {
         cx.spawn(async move |cx| {
             cx.background_executor().timer(Duration::from_secs(3)).await;
             cx.update(|cx| {
@@ -694,6 +785,36 @@ mod tests {
             assert!(closed_one_of_ours(id, cx));
             assert!(!closed_one_of_ours(id, cx));
         });
+    }
+
+    #[test]
+    fn nothing_listens_while_copied_links_are_off() {
+        let on = |shelf: bool, copied: bool| ShelfSettings {
+            on: shelf,
+            copied: domain::CopiedSettings {
+                on: copied,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert!(!listens(&ShelfSettings::default(), false));
+        assert!(!listens(&on(false, true), false));
+        assert!(!listens(&on(true, false), false));
+        assert!(!listens(&on(true, true), true));
+        assert!(listens(&on(true, true), false));
+        // the registration is made only when wanted, once, and dropped when no longer
+        let (mut slot, made) = (None, std::cell::Cell::new(0));
+        let make = || {
+            made.set(made.get() + 1);
+            Some(())
+        };
+        hold_while(&mut slot, false, make);
+        assert_eq!((slot, made.get()), (None, 0));
+        hold_while(&mut slot, true, make);
+        hold_while(&mut slot, true, make);
+        assert_eq!((slot, made.get()), (Some(()), 1));
+        hold_while(&mut slot, false, make);
+        assert_eq!(slot, None);
     }
 
     fn look() -> Look {

@@ -1,22 +1,26 @@
 //! The drop shelf without its window: what is held over it, what is read, the choices, what a drop
 //! adds and how it ends. The view draws from [`Shelf`] and asks it for the target and the layout.
+mod copied;
 mod layout;
 mod links;
 mod place;
 
+pub use copied::{Clip, Copies, never, sorted};
 pub use layout::{
-    BORDER, BUTTON, Choice, Edge, FOOTER, Frame, GAP, HEADER, LABEL, LINE, LIST_ROWS, Layout, PAD,
-    ROW, SIDE, Section, SectionKind, Target, UNDER_BUTTONS, WIDTH, layout, place_bounds, target_at,
+    BORDER, BUTTON, CLOSE, Choice, Edge, FOOTER, Frame, GAP, HEADER, LABEL, LINE, LIST_ROWS,
+    Layout, MENU_PAD, MENU_ROW, PAD, ROW, SIDE, Section, SectionKind, TAB, Target, UNDER_BUTTONS,
+    WIDTH, layout, place_bounds, small, target_at,
 };
 pub use links::{file_links, links};
 pub use place::{Grip, Screen, ScreenMap, dragged, free_sides, nudged, screen_for};
 
 use std::collections::HashSet;
+use std::sync::Arc;
 use std::time::Duration;
 
 use domain::{
-    AudioFormat, DownloadId, DownloadStatus, ErrorCode, Preset, ProbeResult, ShelfAfter,
-    VideoQuality,
+    AudioFormat, CopiedShow, DownloadId, DownloadStatus, ErrorCode, Preset, ProbeResult,
+    ShelfAfter, VideoQuality, domain_of,
 };
 use gpui::{App, Bounds, Context, Entity, Pixels, Point, Subscription, Task};
 
@@ -26,6 +30,15 @@ use crate::{AppState, Downloads, ProbeState, Probes};
 pub const STEP: Duration = Duration::from_millis(250);
 /// How long the confirmation stands.
 pub const CONFIRM: Duration = Duration::from_secs(3);
+/// How long the tab, or a shelf that opened by itself, stands for a copied link.
+pub const SHOW: Duration = Duration::from_secs(6);
+/// How long a shelf that was opened from the tab stands once the pointer is out.
+pub const LINGER: Duration = Duration::from_millis(1800);
+/// The pointer rests on the tab this long and the shelf opens.
+pub const OPEN: Duration = Duration::from_millis(150);
+
+/// Whether an extractor knows the page: asked off the main thread, without opening it.
+pub type Known = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 /// A choice counts only once the pointer moved further than this since the choices appeared.
 const REST: f32 = 8.0;
 
@@ -39,6 +52,10 @@ pub enum Phase {
     Offer,
     /// The header and the choices.
     Choices,
+    /// The tab for a copied link.
+    Tab,
+    /// The tab's menu.
+    Menu,
     /// What was added, with Undo ([`Shelf::done`]).
     Confirm,
     /// The list of what came through ([`Shelf::stayed`]).
@@ -54,6 +71,8 @@ pub enum Dropped {
     Added,
     /// Show this download's file in its folder.
     ShowInFolder(DownloadId),
+    /// Open the Drop shelf page of the settings.
+    Settings,
 }
 
 /// What is known about the link.
@@ -101,6 +120,20 @@ pub struct Header {
     pub in_list: bool,
     /// How many videos that list holds, once read.
     pub list_videos: Option<usize>,
+    /// The link was copied: the choices are clicked, not dropped on.
+    pub clicked: bool,
+    /// The pointer is over it.
+    pub over: bool,
+}
+
+/// What the tab says.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tab {
+    pub links: usize,
+    /// The sites, two at most.
+    pub sites: String,
+    /// Grows each time the tab's time starts again.
+    pub turn: u64,
 }
 
 /// One choice, in the order shown.
@@ -130,6 +163,8 @@ pub struct Done {
     pub later: bool,
     /// Share of one over all of them, `None` until one is stored.
     pub progress: Option<f64>,
+    /// The site whose rule added a copied link by itself.
+    pub rule: Option<String>,
 }
 
 /// One line of the list that stays.
@@ -157,7 +192,23 @@ struct Held {
     have: Option<Have>,
     /// Lookups this shelf started, to drop when it leaves.
     reads: Vec<String>,
+    /// `None` for links that are dragged.
+    copied: Option<ByClick>,
     _step: Task<()>,
+}
+
+/// What a shelf for a copied link keeps on top.
+#[derive(Default)]
+struct ByClick {
+    from_tab: bool,
+    menu: bool,
+    /// The pointer is over it: its time stands still.
+    over: bool,
+    turn: u64,
+    /// Where the button went down.
+    pressed: Option<Target>,
+    time: Option<Task<()>>,
+    opening: Option<Task<()>>,
 }
 
 /// A list still being read: its videos are added when it is.
@@ -177,6 +228,8 @@ struct Batch {
     preset: Option<Preset>,
     later: bool,
     ids: Vec<DownloadId>,
+    /// The site whose rule added it.
+    rule: Option<String>,
 }
 
 /// The shelf's state.
@@ -203,6 +256,9 @@ pub struct Shelf {
     came: Vec<DownloadId>,
     /// Downloads being stored right now.
     storing: usize,
+    copies: Copies,
+    /// What shows came from a copy: it needs a window of its own.
+    from_copy: bool,
     _observe: [Subscription; 2],
 }
 
@@ -367,6 +423,8 @@ impl Shelf {
             waiting: Vec::new(),
             came: Vec::new(),
             storing: 0,
+            copies: Copies::default(),
+            from_copy: false,
             _observe: observe,
         }
     }
@@ -374,6 +432,8 @@ impl Shelf {
     pub fn phase(&self) -> Phase {
         match &self.held {
             None => self.after,
+            Some(held) if held.copied.as_ref().is_some_and(|by| by.menu) => Phase::Menu,
+            Some(held) if held.copied.is_some() && held.rows.is_empty() => Phase::Tab,
             Some(held) if held.rows.is_empty() => Phase::Offer,
             Some(_) => Phase::Choices,
         }
@@ -392,17 +452,32 @@ impl Shelf {
             return false;
         }
         self.leaving = None;
-        if self.held.as_ref().is_some_and(|h| h.links == urls) {
+        // the same links again keep what is there; a copied link's shelf makes way
+        if self
+            .held
+            .as_ref()
+            .is_some_and(|h| h.copied.is_none() && h.links == urls)
+        {
             return true;
         }
         self.forget(cx);
         self.confirm = None;
+        self.from_copy = false;
+        let step = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(STEP).await;
+            this.update(cx, |this, cx| this.read(cx)).ok();
+        });
+        let held = self.holding(urls, step, cx);
+        self.held = Some(held);
+        cx.notify();
+        true
+    }
+
+    /// The links as they are first held: no choices yet.
+    fn holding(&mut self, urls: Vec<String>, step: Task<()>, cx: &mut Context<Self>) -> Held {
+        let app = AppState::global(cx);
         let one = (urls.len() == 1).then(|| urls[0].as_str());
-        let default = match one {
-            Some(url) => app.default_preset(url, cx),
-            None => app.default_preset("", cx),
-        };
-        let default = match default {
+        let default = match app.default_preset(one.unwrap_or_default(), cx) {
             Preset::Custom => Preset::DEFAULT,
             preset => preset,
         };
@@ -419,11 +494,10 @@ impl Shelf {
                     format: r.format_label.clone(),
                 })
         });
-        let step = cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(STEP).await;
-            this.update(cx, |this, cx| this.read(cx)).ok();
-        });
-        self.held = Some(Held {
+        self.pointer = None;
+        self.rest = None;
+        self.moved = false;
+        Held {
             links: urls,
             rows: Vec::new(),
             default,
@@ -432,13 +506,9 @@ impl Shelf {
             playlist,
             have,
             reads: Vec::new(),
+            copied: None,
             _step: step,
-        });
-        self.pointer = None;
-        self.rest = None;
-        self.moved = false;
-        cx.notify();
-        true
+        }
     }
 
     /// The 250 ms step: the choices appear and the link is read.
@@ -495,6 +565,15 @@ impl Shelf {
         let before = self.target(cx);
         let shown = !held.rows.is_empty();
         self.leaving = None;
+        if let Some(by) = self.by_click() {
+            (by.over, by.time) = (true, None);
+            if !shown && !by.menu && by.opening.is_none() {
+                by.opening = Some(cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(OPEN).await;
+                    this.update(cx, |this, cx| this.open_from_tab(cx)).ok();
+                }));
+            }
+        }
         self.pointer = Some(at);
         if shown && !self.moved {
             match self.rest {
@@ -513,6 +592,14 @@ impl Shelf {
     /// The pointer is out of the window: the shelf goes after [`STEP`] unless it comes back.
     pub fn pointer_left(&mut self, cx: &mut Context<Self>) {
         if self.held.is_none() {
+            return;
+        }
+        // a copied link's time runs again instead
+        if let Some(by) = self.by_click() {
+            (by.over, by.menu, by.opening, by.pressed) = (false, false, None, None);
+            self.pointer = None;
+            self.arm(cx);
+            cx.notify();
             return;
         }
         self.leaving = Some(cx.spawn(async move |this, cx| {
@@ -539,6 +626,25 @@ impl Shelf {
     /// The window and what stands in it, `None` while hidden.
     pub fn layout(&self, cx: &App) -> Option<Layout> {
         let shelf = &AppState::global(cx).settings.read(cx).get().shelf;
+        if let Some(held) = &self.held
+            && let Some(by) = &held.copied
+        {
+            let items: &[Choice] = match by.menu {
+                true => &[Choice::Hour, Choice::Never, Choice::Settings],
+                false => &[],
+            };
+            if by.menu || held.rows.is_empty() {
+                return Some(small(self.work, &shelf.place, items));
+            }
+            let open = layout::layout(Frame {
+                work: self.work,
+                place: &shelf.place,
+                choices: shelf.choices,
+                rows: &held.rows,
+                ending: None,
+            });
+            return Some(open.for_click());
+        }
         let (rows, ending): (&[Choice], Option<f32>) = match (&self.held, self.after) {
             (Some(held), _) => (&held.rows, None),
             (None, Phase::Confirm) => (&[], Some(FOOTER)),
@@ -559,9 +665,13 @@ impl Shelf {
 
     /// What a drop would do at the last pointer position: the highlight.
     pub fn target(&self, cx: &App) -> Target {
-        let resting = !self.moved;
+        // a click is meant wherever the pointer rested
+        let clicked = self.held.as_ref().is_some_and(|h| h.copied.is_some());
+        let resting = !self.moved && !clicked;
         match (&self.held, self.pointer, self.layout(cx)) {
-            (Some(held), Some(at), Some(layout)) if !held.rows.is_empty() && !resting => {
+            (Some(held), Some(at), Some(layout))
+                if (!held.rows.is_empty() || clicked) && !resting =>
+            {
                 target_at(&layout, at - layout.window.origin)
             }
             _ => Target::Default,
@@ -615,6 +725,8 @@ impl Shelf {
             have: held.have.clone(),
             in_list: held.list.is_some(),
             list_videos: self.list_videos(held, cx),
+            clicked: held.copied.is_some(),
+            over: self.pointer.is_some(),
         })
     }
 
@@ -652,11 +764,17 @@ impl Shelf {
 
     /// The drop, at its own position.
     pub fn drop_at(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) -> Dropped {
-        if self.held.is_none() {
+        // a drag without links leaves a copied link's shelf alone
+        if self.held.as_ref().is_none_or(|h| h.copied.is_some()) {
             return Dropped::Nothing;
         }
         self.pointer_moved(at, cx);
         let target = self.target(cx);
+        self.take(target, cx)
+    }
+
+    /// Adds what `target` asks for and ends the shelf as the settings say.
+    fn take(&mut self, target: Target, cx: &mut Context<Self>) -> Dropped {
         if let (Target::Choice(Choice::ShowInFolder), Some(have)) =
             (target, self.held.as_ref().and_then(|h| h.have.clone()))
         {
@@ -697,19 +815,7 @@ impl Shelf {
         // of several, those with a row that has not failed add none
         let fresh: Vec<String> = match links.len() {
             1 => links.clone(),
-            _ => {
-                let rows = app.downloads.read(cx).rows();
-                let kept = [DownloadStatus::Failed, DownloadStatus::Cancelled];
-                links
-                    .iter()
-                    .filter(|l| {
-                        !rows
-                            .iter()
-                            .any(|r| &&r.url == l && !kept.contains(&r.status))
-                    })
-                    .cloned()
-                    .collect()
-            }
+            _ => self.fresh(links.clone(), cx),
         };
         if fresh.is_empty() {
             self.cancel(cx);
@@ -728,6 +834,7 @@ impl Shelf {
             },
             later,
             ids: Vec::new(),
+            rule: None,
         });
 
         if let Some(list) = list {
@@ -776,6 +883,18 @@ impl Shelf {
         self.lists(cx);
         cx.notify();
         Dropped::Added
+    }
+
+    /// `links` without those that have a row which has not failed.
+    fn fresh(&self, mut links: Vec<String>, cx: &App) -> Vec<String> {
+        let rows = self.downloads.read(cx).rows();
+        let kept = [DownloadStatus::Failed, DownloadStatus::Cancelled];
+        links.retain(|l| {
+            !rows
+                .iter()
+                .any(|r| &r.url == l && !kept.contains(&r.status))
+        });
+        links
     }
 
     fn unfinished(&self, link: &str, cx: &App) -> Option<DownloadId> {
@@ -934,6 +1053,7 @@ impl Shelf {
             later: batch.later,
             progress: (!rows.is_empty())
                 .then(|| rows.iter().map(|r| r.progress).sum::<f64>() / rows.len() as f64),
+            rule: batch.rule.clone(),
         })
     }
 
@@ -982,6 +1102,275 @@ impl Shelf {
         self.after = Phase::Hidden;
         self.confirm = None;
         cx.notify();
+    }
+
+    /// A copy of the clipboard: what of it counts, and after the pages have been checked, what
+    /// it leads to.
+    pub fn copied(&mut self, clip: Clip, known: Known, cx: &mut Context<Self>) {
+        let app = AppState::global(cx);
+        let settings = app.settings.read(cx).get();
+        let now = cx.background_executor().now();
+        let mut links = self.copies.take(&clip, &settings.shelf, now);
+        let intake = app.intake.read(cx);
+        links.retain(|link| !intake.offered_by_strip(link));
+        if links.is_empty() {
+            return;
+        }
+        let rules = settings.site_rules.clone();
+        let sorted = cx
+            .background_executor()
+            .spawn(async move { sorted(&rules, links, &*known) });
+        cx.spawn(async move |this, cx| {
+            let (add, ask) = sorted.await;
+            this.update(cx, |this, cx| {
+                // a card with Undo goes first: a tab takes its place
+                this.add_by_rule(add, cx);
+                this.show_copied(ask, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Adds what a site rule adds by itself and says so, with Undo.
+    fn add_by_rule(&mut self, links: Vec<String>, cx: &mut Context<Self>) {
+        let app = AppState::global(cx);
+        if !app.downloads.read(cx).loaded() {
+            return;
+        }
+        let links = self.fresh(links, cx);
+        let Some(first) = links.first() else {
+            return;
+        };
+        app.intake.update(cx, |i, _| i.mark_seen(&links));
+        self.batches += 1;
+        let batch = self.batches;
+        self.batch = Some(Batch {
+            n: batch,
+            links: links.clone(),
+            preset: match links.as_slice() {
+                [link] => Some(app.default_preset(link, cx)),
+                _ => None,
+            },
+            later: false,
+            ids: Vec::new(),
+            rule: Some(domain_of(first)),
+        });
+        for link in &links {
+            let preset = app.default_preset(link, cx);
+            self.add(link, preset, None, None, false, batch, cx);
+        }
+        // a shelf that is out stays, as does a list: the download is in the list either way
+        if self.held.is_none() && self.after != Phase::Stay {
+            self.after = Phase::Confirm;
+            self.came.clear();
+            self.from_copy = true;
+            self.hold(false, cx);
+        }
+        cx.notify();
+    }
+
+    /// The tab or the shelf for copied links, or their joining what is already out.
+    fn show_copied(&mut self, links: Vec<String>, cx: &mut Context<Self>) {
+        if links.is_empty() || self.held.as_ref().is_some_and(|h| h.copied.is_none()) {
+            return;
+        }
+        let app = AppState::global(cx);
+        app.intake.update(cx, |i, _| i.mark_seen(&links));
+        let show = app.settings.read(cx).get().shelf.copied.show;
+        let mut all = self.held.as_ref().map_or(Vec::new(), |h| h.links.clone());
+        let before = all.len();
+        for link in links {
+            if !all.contains(&link) {
+                all.push(link);
+            }
+        }
+        if all.len() == before {
+            return;
+        }
+        let by = self
+            .held
+            .as_mut()
+            .and_then(|h| h.copied.take())
+            .unwrap_or_default();
+        let open = match &self.held {
+            Some(held) => !held.rows.is_empty(),
+            None => show == CopiedShow::Shelf,
+        };
+        self.forget(cx);
+        let mut held = self.holding(all, Task::ready(()), cx);
+        held.copied = Some(by);
+        self.held = Some(held);
+        if self.after == Phase::Confirm {
+            self.after = Phase::Hidden;
+        }
+        self.confirm = None;
+        self.from_copy = true;
+        if open {
+            self.read(cx);
+        }
+        self.arm(cx);
+        cx.notify();
+    }
+
+    /// (Re)starts the time of the tab or shelf; the pointer over it stops it.
+    fn arm(&mut self, cx: &mut Context<Self>) {
+        let Some(held) = self.held.as_mut() else {
+            return;
+        };
+        let open = !held.rows.is_empty();
+        let Some(by) = held.copied.as_mut() else {
+            return;
+        };
+        by.turn += 1;
+        let after = match open && by.from_tab {
+            true => LINGER,
+            false => SHOW,
+        };
+        by.time = (!by.over).then(|| {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(after).await;
+                this.update(cx, |this, cx| this.cancel(cx)).ok();
+            })
+        });
+    }
+
+    fn by_click(&mut self) -> Option<&mut ByClick> {
+        self.held.as_mut()?.copied.as_mut()
+    }
+
+    /// The tab opens into the shelf.
+    fn open_from_tab(&mut self, cx: &mut Context<Self>) {
+        let Some(by) = self.by_click() else {
+            return;
+        };
+        (by.from_tab, by.opening) = (true, None);
+        self.read(cx);
+        self.arm(cx);
+    }
+
+    /// The button went down on a shelf for a copied link.
+    pub fn press(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let target = self.target_of(at, cx);
+        if let Some(by) = self.by_click() {
+            by.pressed = target;
+        }
+    }
+
+    /// The button came up: a click counts only on the target it began on.
+    pub fn release(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) -> Dropped {
+        let target = self.target_of(at, cx);
+        let pressed = self.by_click().and_then(|by| by.pressed.take());
+        let Some(target) = target.filter(|t| pressed == Some(*t)) else {
+            return Dropped::Nothing;
+        };
+        let Some(held) = &self.held else {
+            return Dropped::Nothing;
+        };
+        let (tab, menu) = (
+            held.rows.is_empty(),
+            held.copied.as_ref().is_some_and(|by| by.menu),
+        );
+        match target {
+            Target::Choice(Choice::Hour) => {
+                let now = cx.background_executor().now();
+                self.copies.quiet(now);
+                self.cancel(cx);
+            }
+            Target::Choice(Choice::Never) => {
+                self.never(cx);
+                self.cancel(cx);
+            }
+            Target::Choice(Choice::Settings) => {
+                self.cancel(cx);
+                return Dropped::Settings;
+            }
+            _ if menu => {}
+            _ if tab => self.open_from_tab(cx),
+            Target::Close => self.cancel(cx),
+            _ => {
+                self.pointer = Some(at);
+                return self.take(target, cx);
+            }
+        }
+        Dropped::Nothing
+    }
+
+    /// What a click at `at` would mean; `None` off the window.
+    fn target_of(&self, at: Point<Pixels>, cx: &App) -> Option<Target> {
+        let layout = self.layout(cx)?;
+        let at = at - layout.window.origin;
+        layout.shelf.contains(&at).then(|| target_at(&layout, at))
+    }
+
+    /// A right click: the menu of a shelf for a copied link.
+    pub fn menu(&mut self, cx: &mut Context<Self>) {
+        let Some(by) = self.by_click() else {
+            return;
+        };
+        (by.menu, by.over, by.time, by.opening) = (true, true, None, None);
+        cx.notify();
+    }
+
+    /// The site the menu's "Never for" names.
+    pub fn menu_site(&self) -> String {
+        self.held
+            .as_ref()
+            .map_or_else(String::new, |h| domain_of(&h.links[0]))
+    }
+
+    fn never(&mut self, cx: &mut Context<Self>) {
+        let Some(link) = self.held.as_ref().map(|h| h.links[0].clone()) else {
+            return;
+        };
+        let id = format!("{:x}", jiff::Timestamp::now().as_millisecond());
+        AppState::global(cx).settings.update(cx, |s, cx| {
+            s.update(|s| never(&mut s.site_rules, &link, id), cx)
+        });
+    }
+
+    /// Another program's drag ended without a drop here. A copied link's shelf has nothing to do
+    /// with it.
+    pub fn drag_ended(&mut self, cx: &mut Context<Self>) {
+        if self.held.as_ref().is_some_and(|h| h.copied.is_none()) {
+            self.cancel(cx);
+        }
+    }
+
+    /// Takes the tab or shelf of a copied link away: a drag wants the place, or copied links
+    /// were switched off.
+    pub fn dismiss_copied(&mut self, cx: &mut Context<Self>) -> bool {
+        let out = self.held.as_ref().is_some_and(|h| h.copied.is_some());
+        if out {
+            self.cancel(cx);
+        }
+        out
+    }
+
+    /// What shows came from a copy, so no drag has opened a window for it.
+    pub fn needs_window(&self) -> bool {
+        match &self.held {
+            Some(held) => held.copied.is_some(),
+            None => self.from_copy && self.after != Phase::Hidden,
+        }
+    }
+
+    /// What the tab says.
+    pub fn tab(&self) -> Option<Tab> {
+        let held = self.held.as_ref().filter(|h| h.rows.is_empty())?;
+        let by = held.copied.as_ref()?;
+        let mut sites: Vec<String> = Vec::new();
+        for link in &held.links {
+            let site = domain_of(link);
+            if sites.len() < 2 && !sites.contains(&site) {
+                sites.push(site);
+            }
+        }
+        Some(Tab {
+            links: held.links.len(),
+            sites: sites.join(", "),
+            turn: by.turn,
+        })
     }
 
     /// The close button of an ending.

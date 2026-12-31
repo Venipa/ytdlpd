@@ -257,3 +257,17 @@ dl-shelf-leaving = Goes away by itself in 3 seconds
 dl-shelf-close = Close
 dl-shelf-name = Drop shelf
 dl-shelf-progress = Downloading { $percent }%
+dl-shelf-click-for = Click here for { $format }
+dl-shelf-click-now = Click now for { $format }
+dl-shelf-click-all = Click here for { $format }, all of them
+dl-shelf-or-below = or choose below
+dl-shelf-click-again = Click here to download it again
+dl-shelf-copied-links = { $count } copied links
+dl-shelf-tab = { $count ->
+    [one] Link copied
+   *[other] { $count } links copied
+}
+dl-shelf-by-rule = { $format }, by your rule for { $site }
+dl-shelf-hour = Not for an hour
+dl-shelf-never = Never for { $site }
+dl-shelf-settings = Drop shelf settings

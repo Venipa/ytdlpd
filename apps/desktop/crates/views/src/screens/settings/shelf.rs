@@ -4,7 +4,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use domain::{Settings, ShelfAfter, ShelfChoices, ShelfPlace};
+use domain::{CopiedShow, CopiedTrigger, Settings, ShelfAfter, ShelfChoices, ShelfPlace};
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
@@ -16,10 +16,10 @@ use i18n::t;
 use state::shelf::{
     Grip, Screen, ScreenMap, dragged, free_sides, nudged, place_bounds, screen_for,
 };
-use ui::{ActiveTheme as _, Button, Chip, Text};
+use ui::{ActiveTheme as _, Button, Chip, SwitchRow, Text};
 
 use super::SettingsView;
-use super::layout::{row, section, stacked};
+use super::layout::{full_bleed, row, section, stacked};
 use crate::ink;
 use crate::shelf::Desk;
 
@@ -454,6 +454,54 @@ impl SettingsView {
         };
         let chips = |chips: Vec<Div>| div().flex().flex_wrap().gap(px(8.)).children(chips);
 
+        // what a copied link does is set only while copied links are offered
+        let copied = s.shelf.copied.clone();
+        let offering = on && copied.on;
+        let wait = |element: Div| element.when(!offering, |this| this.opacity(0.45));
+        let pick = |id: &'static str, key: &'static str, selected: bool, set: fn(&mut Settings)| {
+            div().debug_selector(move || id.into()).child(
+                Chip::new(id, i18n::lookup(key, None))
+                    .selected(selected)
+                    .disabled(!offering)
+                    .on_click(self.edit(set)),
+            )
+        };
+        let show = chips(vec![
+            pick(
+                "shelf-show-tab",
+                "set-shelf-show-tab",
+                copied.show == CopiedShow::Tab,
+                |s| s.shelf.copied.show = CopiedShow::Tab,
+            ),
+            pick(
+                "shelf-show-shelf",
+                "set-shelf-show-shelf",
+                copied.show == CopiedShow::Shelf,
+                |s| s.shelf.copied.show = CopiedShow::Shelf,
+            ),
+        ]);
+        let trigger = chips(vec![
+            pick(
+                "shelf-trigger-once",
+                "set-shelf-once",
+                copied.trigger == CopiedTrigger::Once,
+                |s| s.shelf.copied.trigger = CopiedTrigger::Once,
+            ),
+            pick(
+                "shelf-trigger-twice",
+                "set-shelf-twice",
+                copied.trigger == CopiedTrigger::Twice,
+                |s| s.shelf.copied.trigger = CopiedTrigger::Twice,
+            ),
+        ]);
+        let was = copied.on;
+        let switch = full_bleed(
+            SwitchRow::new("shelf-copied", t!("set-shelf-copied"), was)
+                .detail(t!("set-shelf-copied-desc"))
+                .disabled(!on),
+        )
+        .on_click(self.edit(move |s| s.shelf.copied.on = !was));
+
         vec![
             section(
                 None,
@@ -507,6 +555,22 @@ impl SettingsView {
                             ]),
                             cx,
                         ))
+                        .into_any_element(),
+                ],
+                cx,
+            ),
+            section(
+                None,
+                vec![
+                    faded(div())
+                        .debug_selector(|| "shelf-copied".into())
+                        .child(switch)
+                        .into_any_element(),
+                    wait(div())
+                        .child(row(t!("set-shelf-show"), None, show, cx))
+                        .into_any_element(),
+                    wait(div())
+                        .child(row(t!("set-shelf-trigger"), None, trigger, cx))
                         .into_any_element(),
                 ],
                 cx,

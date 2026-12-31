@@ -69,7 +69,7 @@ struct Found {
 static SITE: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
 
 /// Imports the extractors on a worker thread so the first real check is fast; waits for [`SITE`].
-fn warm(io: &tokio::runtime::Handle) {
+pub(crate) fn warm(io: &tokio::runtime::Handle) {
     if SITE.get().is_some() {
         io.spawn_blocking(|| drop(find("https://www.youtube.com/")));
     }
@@ -106,6 +106,13 @@ fn find(url: &str) -> Result<Option<Found>, WireError> {
 #[cfg(not(feature = "real-engine"))]
 fn find(_: &str) -> Result<Option<Found>, WireError> {
     Err(WireError::new("engine_unavailable", "no yt-dlp engine"))
+}
+
+/// Whether an extractor knows the page, checked locally; `false` while that cannot be asked.
+/// Loads Python on its first call: not for the gpui thread.
+#[cfg(windows)]
+pub(crate) fn known(url: &str) -> bool {
+    find(url).is_ok_and(|found| found.is_some())
 }
 
 impl Link {
