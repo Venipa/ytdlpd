@@ -210,6 +210,46 @@ fn a_free_corner_resizes(cx: &mut TestAppContext) {
     assert_eq!((block.right(), block.top()), (work.right(), work.top()));
 }
 
+/// Pulled over the whole height or width it has no side off the edge, and has to come back.
+#[gpui::test]
+fn a_block_over_the_whole_screen_can_be_pulled_smaller(cx: &mut TestAppContext) {
+    let (rig, cx) = open(cx, |s| {
+        s.place = ShelfPlace {
+            y: 0.,
+            h: 1.,
+            ..middle_place()
+        }
+    });
+    let pull = |cx: &mut VisualTestContext, name: &'static str, by: Point<Pixels>| {
+        let grip = drawn(cx, name).center();
+        press(cx, grip);
+        hold(cx, grip + by);
+        release(cx, grip + by);
+        rig.shelf(cx).place
+    };
+    let lower = pull(cx, "shelf-grip-s", point(px(0.), px(-30.)));
+    assert!(lower.h < 0.9 && lower.y == 0., "{lower:?}");
+    let set = |cx: &mut VisualTestContext, place: ShelfPlace| {
+        rig.app
+            .settings
+            .update(cx, |s, cx| s.update(|s| s.shelf.place = place, cx));
+        frames(cx);
+    };
+    let whole = ShelfPlace {
+        screen: None,
+        x: 0.,
+        y: 0.,
+        w: 1.,
+        h: 1.,
+    };
+    set(cx, whole.clone());
+    let top = pull(cx, "shelf-grip-n", point(px(0.), px(30.)));
+    assert!(top.y > 0.1 && top.h < 0.9 && top.w == 1., "{top:?}");
+    set(cx, whole);
+    let narrow = pull(cx, "shelf-grip-w", point(px(40.), px(0.)));
+    assert!(narrow.x > 0.1 && narrow.w < 0.9, "{narrow:?}");
+}
+
 #[gpui::test]
 fn the_keyboard_moves_and_resizes_the_block(cx: &mut TestAppContext) {
     let (rig, cx) = open(cx, |s| s.place = middle_place());

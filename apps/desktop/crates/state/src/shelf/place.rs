@@ -89,14 +89,13 @@ impl ScreenMap {
     }
 }
 
-/// The left, right, top and bottom side of `block`: whether it is off the work area's edge.
+/// The left, right, top and bottom side of `block`: whether it can be pulled. A side on the work
+/// area's edge cannot, unless the one across is on its edge too: the block has to get smaller again.
 pub fn free_sides(block: Bounds<Pixels>, work: Bounds<Pixels>) -> [bool; 4] {
-    [
-        block.left() > work.left(),
-        block.right() < work.right(),
-        block.top() > work.top(),
-        block.bottom() < work.bottom(),
-    ]
+    let (left, right) = (block.left() > work.left(), block.right() < work.right());
+    let (top, bottom) = (block.top() > work.top(), block.bottom() < work.bottom());
+    let (wide, high) = (!left && !right, !top && !bottom);
+    [left || wide, right || wide, top || high, bottom || high]
 }
 
 /// A block's sides in its work area, in screen pixels from the area's corner.
