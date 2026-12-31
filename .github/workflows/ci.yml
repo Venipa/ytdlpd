@@ -80,7 +80,7 @@ jobs:
       # the engine tests re-exec the `fetch` example as their worker: build just that one normally
       - run: cargo build -p engine --example fetch --locked
       # libs, bins and tests only: the other examples are checked by clippy on the other jobs, not linked here
-      - run: cargo test --workspace --locked --lib --bins --tests
+      - run: cargo test --workspace --locked --lib --bins --tests --no-fail-fast
 
   # the app's own setup on a clean machine, under the names of a release: an install for everyone
   # needs an administrator, which a runner is and the developer's PC must not be asked for
